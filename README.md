@@ -118,22 +118,24 @@ stays in memory and is lost when you close the app.
 
 ## Watch detailed drift with Hi-res hold
 
-1. While running, select a reference or transmitter row, then click **Hi-res hold**
-   above the chart. Without a selected row, it holds the current receive band.
-2. The SDR stays on that band and continuously measures every listed signal
-   that fits. Frequencies outside the band wait until you resume scanning.
-3. In the separate **Drift detail** window, choose a signal and view the last
-   **10 seconds**, **60 seconds** or **5 minutes**. **Fine Hz scale** reveals small
-   movements; **Include ±100 Hz** shows the transmitter target boundaries.
-4. **Freeze chart** holds the display for inspection while measurements continue.
+1. While running, click **Hi-res hold** above the chart to lock the band the
+   tuner is receiving **at that moment**. Selecting a table row does not retune it.
+2. The separate chart shows **all listed reference and transmitter frequencies
+   in that window together**. Dashed references and solid transmitters use the
+   same colors as their table swatches. Unavailable signals leave gaps.
+3. View the last **10 seconds**, **60 seconds** or **5 minutes**. **Fine Hz scale**
+   reveals small movements; **Include ±100 Hz** shows the target boundaries.
+4. **Freeze chart** holds the whole display while measurements continue.
    **Live view** catches up. **Resume scanning** returns to all your frequencies.
 
-The thin trace shows individual readings; the bold trace is a labeled **0.5-second
-average**. Move over the chart for a reading's time and Hz value. Statistics show
-minimum, maximum, peak-to-peak movement, change since hold, and drift in Hz/min
-over the visible time range. Reopen the window with **View → Hi-res drift detail**.
+To hold the transmitter band, click while the blue **▶** markers are in the
+transmitter table. Only frequencies inside the current SDR window can be
+measured together; distant bands still require returning to scanning.
 
-Hold aims for up to **10 updates per second** and shows the actual rate. Each
+The thin traces show individual readings; bold traces show a **0.5-second average**.
+Reopen the chart with **View → Hi-res drift detail**.
+
+Hold aims for up to **10 updates per second**. Each
 reading uses a **one-second measurement window**, overlapping the previous one.
 Faster refresh does not mean independent measurements or greater absolute
 accuracy. The rate depends on the PC, sample rate, signal count and reception.
@@ -149,7 +151,7 @@ checks resume when you return to scanning.
 Detailed history stays in memory, retaining up to 9,000 windows per signal.
 Starting another hold clears the detail view; the main session chart continues.
 
-![Hi-res hold detail window showing fine-scale frequency drift, individual readings, a display average and drift statistics](docs/images/hi-res-drift.png)
+![Hi-res hold detail window showing all in-band reference and transmitter traces on a shared fine Hz scale](docs/images/hi-res-drift.png)
 
 *Detailed chart with example frequencies and simulated readings.*
 

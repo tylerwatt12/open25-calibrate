@@ -112,7 +112,16 @@ def run(config, dev, stop, notify, history=None, control=None, detail=None):
         notify(report)
 
     def capture(center, seconds):
-        dev.tune(center)
+        nonlocal sampling, listening
+        if control is None:dev.tune(center)
+        else:
+            wanted_sampling,wanted_listening=list(sampling),listening
+            while True:
+                if not running():raise InterruptedError
+                if control.tune(dev,center):break
+                hold_if_requested()
+                sampling,listening=wanted_sampling,wanted_listening
+                publish()
         with dev.capture():
             samples(dev, .25, stop)
             iq = samples(dev, seconds, stop)
@@ -122,22 +131,13 @@ def run(config, dev, stop, notify, history=None, control=None, detail=None):
     def running():
         return not stop.is_set()
 
-    def hold_if_requested(default_center):
+    def hold_if_requested():
         nonlocal held, ppm, correction, usable, sampling, listening
         if control is None or not control.get()[0] or not running():
             return
         from .stream import Bank
-        requested, anchor, revision = control.state()
+        requested, center, revision = control.state()
         if not requested:return
-        targets = refs + carriers
-        center = default_center
-        if anchor is not None:
-            group = next((group for group in capture_groups(targets, dev.sample_rate, ppm)
-                          if any(t.hz == anchor for t in group)), None)
-            if group is None:
-                control.finish(revision)
-                return
-            center = capture_center(group, dev.sample_rate, ppm)
         half = min(.4 * dev.sample_rate, dev.sample_rate / 2 - 11001)
         entries = [(group, target) for group, rows in [('references', refs), ('transmitters', carriers)]
                    for target in rows if abs(target.hz / scale(ppm) - center) < half]
@@ -166,11 +166,10 @@ def run(config, dev, stop, notify, history=None, control=None, detail=None):
         tracking = {}
         probes = {}
         try:
-            dev.tune(center)
             with dev.capture():
                 samples(dev, .25, stop)
                 with Bank(dev, offsets) as bank:
-                    while running() and control.state() == (True, anchor, revision):
+                    while running() and control.state() == (True, center, revision):
                         snapshot = bank.latest(previous, stop)
                         if snapshot is None: break
                         previous, stamp, channels, position = snapshot
@@ -281,14 +280,13 @@ def run(config, dev, stop, notify, history=None, control=None, detail=None):
                         estimates.append({"elapsed_seconds": now, "ppm": candidate["ppm"] if candidate else None})
                         estimates[:] = [p for p in estimates if p["elapsed_seconds"] >= now - 90]
                     publish()
-                    hold_if_requested(center)
+                    hold_if_requested()
                     for group in capture_groups(carriers,dev.sample_rate,ppm):
                         if not running():
                             break
                         sampling = [target.hz for target in group]
                         listening = "TX"
                         publish()
-                        hold_if_requested(center)
                         center = capture_center(group,dev.sample_rate,ppm)
                         iq, captured = capture(center, .5)
                         for target in group:
@@ -302,6 +300,7 @@ def run(config, dev, stop, notify, history=None, control=None, detail=None):
                             else:
                                 tx_rows[target.hz]["accepted"] = False
                         publish()
+                        hold_if_requested()
     except InterruptedError:
         pass
     except Exception as error:

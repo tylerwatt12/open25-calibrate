@@ -190,19 +190,22 @@ def test_reference_correction_gives_each_frequency_one_vote_across_unequal_group
 
 
 @pytest.mark.parametrize('in_band_references',[False,True])
-def test_hold_tunes_once_shares_continuous_windows_and_excludes_stale_references(monkeypatch,in_band_references):
+@pytest.mark.parametrize('request_phase',['TX','References'])
+def test_hold_tunes_once_shares_continuous_windows_and_excludes_stale_references(monkeypatch,in_band_references,request_phase):
     from open25_cal.detail import Control, Detail
     from open25_cal import stream
-    now=[0.];stop=threading.Event();control=Control();detail=Detail();reports=[];tunes=[];frames=[]
+    now=[0.];stop=threading.Event();control=Control();detail=Detail();reports=[];tunes=[];frames=[];latched=[]
     monkeypatch.setattr(engine.time,'monotonic',lambda:now[0])
-    refs=['433.2','433.3'] if in_band_references else ['771.8','772']
+    refs=['433.105','433.11'] if in_band_references else ['771.8','772']
     c=Config(references=[Target.from_entry(f) for f in refs],carriers=[Target.from_entry('433.1')])
     class D(Device):
         sample_rate=480000
         def tune(self,hz):super().tune(hz);tunes.append(hz)
         def read(self):now[0]+=.5;return np.ones(240000,np.complex64)
     class B:
-        def __init__(self,dev,offsets):self.offsets=offsets;self.frame=0;self.tunes=len(tunes)
+        def __init__(self,dev,offsets):
+            assert len(tunes)==latched[0][1],'Hold performed an extra retune'
+            self.offsets=offsets;self.frame=0;self.tunes=len(tunes)
         def __enter__(self):return self
         def __exit__(self,*args):pass
         def latest(self,previous,stop):
@@ -220,12 +223,13 @@ def test_hold_tunes_once_shares_continuous_windows_and_excludes_stale_references
     requested=[False]
     def notify(r):
         reports.append(copy.deepcopy(r))
-        if not requested[0] and any(row.get('accepted') for row in r['transmitters']):
-            requested[0]=True;control.request(c.carriers[0].hz)
+        if not requested[0] and r['listening']==request_phase and any(row.get('accepted') for row in r['transmitters']):
+            requested[0]=True;latched.append((tunes[-1],len(tunes)));control.request()
         elif requested[0] and r['listening']=='Resuming scan':stop.set()
     engine.run(c,D(),stop,notify,control=control,detail=detail)
     held=[r for r in reports if r.get('hold')]
     assert held and frames and len({t for t,_ in frames})==25
+    assert all(r['hold']['center_hz']==latched[0][0] for r in held)
     if in_band_references:
         assert any(r['hold']['correction_status']=='Live references' for r in held)
         assert all(len([hz for t,hz in frames if t==stamp])==3 for stamp in {t for t,_ in frames})
@@ -234,6 +238,6 @@ def test_hold_tunes_once_shares_continuous_windows_and_excludes_stale_references
         assert all(not r['stability']['ready'] for r in held)
         assert all(not row.get('used_for_correction') for r in held for row in r['references'])
         assert all(r['ppm']==pytest.approx(.05,abs=1e-8) for r in held)
-    snapshot=detail.snapshot(('transmitters',c.carriers[0].hz))
-    assert not snapshot[1]['active'] and snapshot[3][-1][1] is None
+    snapshot=detail.snapshot()
+    assert not snapshot[1]['active'] and snapshot[2]['transmitters',c.carriers[0].hz][-1][1] is None
     assert not control.get()[0] and reports[-1]['listening']=='Stopped'

@@ -312,66 +312,74 @@ def test_hover_tool_registration_and_error_visibility(app):
     assert app.text(17)=='Receiver error' and app.tip_text(app.controls[17])=='Receiver unplugged'
 
 
-def test_hold_button_uses_selected_frequency_without_changing_saved_settings(app,monkeypatch):
-    from open25_cal.win32 import u,ITEM,HEADER
-    app.last_table=24
-    header=HEADER();header.id=34;header.code=-101
-    u.SendMessageW(app.hwnd,0x4E,34,C.addressof(header))
-    assert app.last_table==24 # rendering a row must not change the user's choice
-    header.code=-7;u.SendMessageW(app.hwnd,0x4E,34,C.addressof(header))
-    assert app.last_table==34
+def test_hold_button_ignores_selected_frequency_and_latches_actual_tuner(app,monkeypatch):
+    from open25_cal.win32 import u,ITEM
     app.config.add('carriers','433.1');app.render_lists()
     item=ITEM();item.state=2;item.state_mask=2
     u.SendMessageW(app.controls[34],0x102B,0,C.addressof(item))
+    class Device:
+        def tune(self,center):pass
+    app.hold_control.tune(Device(),772100000)
     opened=[];monkeypatch.setattr(app,'open_detail',lambda:opened.append(True))
     app.worker=object()
     try:
         app.command(43)
-        assert app.hold_control.get()==(True,433100000)
-        assert app.text(43)=='Resume scanning' and opened
-        assert not app.dirty
+        assert app.hold_control.get()==(True,772100000)
+        assert app.text(43)=='Resume scanning' and opened and not app.dirty
         app.command(43)
         assert not app.hold_control.get()[0] and app.text(43)=='Hi-res hold'
     finally:app.worker=None
 
 
-def test_detail_chart_freeze_zoom_and_close_leave_measurements_and_data_intact(app):
+def test_detail_chart_freezes_all_signals_together_without_changing_acquisition(app):
     from open25_cal.win32 import u,W
-    key=('transmitters',433100000)
-    app.detail.begin(433200000,2500000,[key],'Correction held')
-    for i in range(100):app.detail.add(key,i/10,40+i/100)
-    app.hold_control.request(key[1]);app.command(1008)
-    window=app.detail_window;before=window.current
-    assert window.keys==[key]
+    ref=('references',433100000);tx=('transmitters',433200000)
+    app.config.add('references','433.1');app.config.add('carriers','433.2')
+    app.detail.begin(433300000,2500000,[ref,tx],'Correction held')
+    for i in range(100):
+        app.detail.add(ref,i/10,10+i/100);app.detail.add(tx,i/10,40+i/100)
+    app.command(1008);window=app.detail_window;before=window.current
+    assert set(window.current[2])=={ref,tx}
+    assert all(key not in window.controls for key in (51,57,58,59,60))
     u.SendMessageW(window.hwnd,0x111,54,0)
-    app.detail.add(key,10,42);window.update()
-    assert window.current==before and app.detail.snapshot(key)[3][-1]==(10,42)
-    assert app.hold_control.get()[0]
+    app.detail.add(ref,10,12);app.detail.add(tx,10,42);window.update()
+    assert window.current==before and app.detail.snapshot()[2][tx][-1]==(10,42)
     u.SendMessageW(window.controls[52],0x14E,0,0)
     u.SendMessageW(window.hwnd,0x111,52|(1<<16),0)
     assert window.selected(52)==0
     u.SendMessageW(window.hwnd,0x111,54,0)
-    assert window.current[3][-1]==(10,42)
+    assert window.current[2][ref][-1]==(10,12) and window.current[2][tx][-1]==(10,42)
     u.MoveWindow(window.hwnd,0,0,820,500,True);window.layout()
     u.GetWindowRect.argtypes=[W.HWND,C.POINTER(W.RECT)]
     end=0
-    for key in (51,52,53,55):
+    for key in (52,53,54,55):
         rect=W.RECT();u.GetWindowRect(window.controls[key],C.byref(rect))
         assert rect.left>=end;end=rect.right
+    graph=W.RECT();u.GetWindowRect(window.controls[56],C.byref(graph))
+    assert graph.bottom-graph.top>350
     u.SendMessageW(window.hwnd,0x10,0,0)
-    assert app.detail_window is None and app.hold_control.get()[0]
+    assert app.detail_window is None
 
 
-def test_detail_renderer_draws_measured_points_and_separate_average(drawing_surface,monkeypatch):
+def test_detail_renderer_draws_every_reference_and_transmitter_in_table_colors(drawing_surface,monkeypatch):
     from open25_cal import chart
-    labels=[];paths=[];draw=chart.u.DrawTextW;curves=chart.curves
+    from open25_cal.model import Target
+    from open25_cal.view import trace_color
+    labels=[];paths=[];pens=[];draw=chart.u.DrawTextW;curves=chart.curves;pen=chart.p.GdipCreatePen1
     def text(dc,value,*args):labels.append(value);return draw(dc,value,*args)
-    def trace(dc,groups,series,*args):paths.append(series);return curves(dc,groups,series,*args)
+    def trace(dc,groups,series,*args):paths.append((groups,series));return curves(dc,groups,series,*args)
+    def color(argb,*args):pens.append(argb);return pen(argb,*args)
     monkeypatch.setattr(chart.u,'DrawTextW',text);monkeypatch.setattr(chart,'curves',trace)
+    monkeypatch.setattr(chart.p,'GdipCreatePen1',color)
+    refs=[Target.from_entry('433.1'),Target.from_entry('433.2')]
+    txs=[Target.from_entry('433.3'),Target.from_entry('433.4')]
     points=[(0,40),(.1,42),(.2,None),(.3,43),(.9,41)]
-    chart.draw_detail(drawing_surface,1000,300,points,60,chart.g.GetStockObject(17))
-    assert len(paths)==2
-    assert list(paths[0].values())[0]==points
-    assert list(paths[1].values())[0][1][1]==41
-    assert list(paths[1].values())[0][2][1] is None
-    assert 'Green: within ±100 Hz' in labels
+    series={('references',refs[1].hz):points,('transmitters',txs[0].hz):points}
+    chart.draw_detail(drawing_surface,1000,300,series,60,chart.g.GetStockObject(17),refs,txs)
+    assert len(paths)==2 and paths[0][1]==series
+    assert set(paths[1][1])==set(series)
+    assert paths[1][1]['references',refs[1].hz][1][1]==41
+    assert paths[1][1]['transmitters',txs[0].hz][2][1] is None
+    assert paths[0][0]==[('references',refs),('transmitters',txs)]
+    assert chart._argb(trace_color(1)) in pens and chart._argb(trace_color(0)) in pens
+    assert 'Hz' in labels and not any('Green' in label or 'Frequency error' in label for label in labels)

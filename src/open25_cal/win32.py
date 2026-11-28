@@ -151,7 +151,6 @@ class App:
         self.hold_control=Control()
         self.detail=Detail()
         self.detail_window=None
-        self.last_table=34
         self.instance = k.GetModuleHandleW(None)
         self.proc = WNDPROC(self.window_proc)
         self.class_name = 'Open25SDRCalibrate'+uuid.uuid4().hex
@@ -242,7 +241,7 @@ class App:
                         (15,'Rolling 90-second averages. Sync BER uses P25 sync bits only.'),
                         (25,'Reference table units: SDR correction. The chart shows error after correction.'),
                         (35,'Transmitter table units. The chart always uses Hz.'),
-                        (43,'Pause frequency hopping and continuously measure the band around the selected row, or the current band. Opens the detailed chart. Resume scanning to visit all frequencies again.'),
+                        (43,'Hold the band the tuner is receiving now. The detail chart shows every listed reference and transmitter in that window. Resume scanning to visit all frequencies again.'),
                         (44,'Open the separate detailed drift chart. Freeze chart pauses only its display; measurements keep running.'),
                         (40,'Frequency error after SDR correction. Green band: TX target within ±100 Hz. Zero is on frequency; positive is high, negative is low. Dashed references; solid transmitters. Colors match the table swatches.')]:
             self.add_tip(self.controls[key],tip)
@@ -394,7 +393,7 @@ class App:
             raise ValueError('This receiver does not support the saved MSPS rate. Choose Auto or a listed rate.')
         dev=receivers.open_receiver(self.devices[index],config)
         if not self.history.snapshot()[1]:self.history.clear()
-        self.hold_control.release()
+        self.hold_control.reset()
         self.stop.clear();self.report=None;self.render_lists();self.enable(True)
         def notify(report):
             try:self.reports.get_nowait()
@@ -415,12 +414,7 @@ class App:
         if self.worker is None:return
         if self.hold_control.get()[0]:self.hold_control.release()
         else:
-            anchor=None
-            for key in (self.last_table,24 if self.last_table==34 else 34):
-                index=u.SendMessageW(self.controls[key],0x100C,-1,2)
-                rows=self.display_rows.get(key,[])
-                if 0<=index<len(rows):anchor=rows[index]['known_hz'];break
-            self.hold_control.request(anchor)
+            if not self.hold_control.request():return
             self.open_detail()
         self.set_text(43,'Resume scanning' if self.hold_control.get()[0] else 'Hi-res hold')
 
@@ -447,6 +441,7 @@ class App:
             self.worker.join();self.worker=None;self.enable(False)
             if not self.closing:self.update_rates()
         if self.detail_window is not None:self.detail_window.update()
+        u.EnableWindow(self.controls[43],self.worker is not None and self.hold_control.tuned_center() is not None and not self.stop.is_set())
         if self.closing and self.worker is None:u.DestroyWindow(self.hwnd)
 
     def layout(self):
@@ -551,7 +546,7 @@ class App:
     def command(self,key):
         if key in (1001,1002,1003) and self.worker is not None:return
         if key==1004:u.SendMessageW(self.hwnd,0x10,0,0)
-        elif key==1005:u.MessageBoxW(self.hwnd,'Open25 SDR Calibrate 0.9.0\nNative Windows SDR calibration.','About Open25 SDR Calibrate',0x40)
+        elif key==1005:u.MessageBoxW(self.hwnd,'Open25 SDR Calibrate 0.9.1\nNative Windows SDR calibration.','About Open25 SDR Calibrate',0x40)
         elif key==1006:
             self.show_history=not self.show_history
             u.CheckMenuItem(self.menu,1006,8 if self.show_history else 0);self.layout()
@@ -584,7 +579,6 @@ class App:
                     tip.text=C.cast(self.tip_buffer,W.LPWSTR);return 0
                 if header.code==-12 and header.id in (24,34):
                     return self.draw_table(C.cast(lparam,C.POINTER(LISTDRAW)).contents)
-                if header.code in (-2,-7) and header.id in (24,34):self.last_table=header.id
             if message==0x138:
                 if u.GetDlgCtrlID(lparam)==17:
                     g.SetTextColor(wparam,ORANGE if self.error_text or 'settling' in self.text(17) else GREEN if 'stable' in self.text(17) else GRAY);g.SetBkMode(wparam,1)

@@ -7,14 +7,34 @@ import threading
 class Control:
     def __init__(self):
         self.lock = threading.Lock()
-        self.anchor = None
+        self.center = None
+        self.current_center = None
         self.requested = False
         self.revision = 0
 
-    def request(self, anchor=None):
+    def request(self):
         with self.lock:
-            self.anchor, self.requested = anchor, True
+            if self.current_center is None:return False
+            self.center, self.requested = self.current_center, True
             self.revision += 1
+            return True
+
+    def tune(self, device, center):
+        """Serialize tuning with Hold so a pending request cannot hop bands."""
+        with self.lock:
+            if self.requested:return False
+            device.tune(center)
+            self.current_center = center
+            return True
+
+    def reset(self):
+        with self.lock:
+            self.requested = False
+            self.current_center = self.center = None
+            self.revision += 1
+
+    def tuned_center(self):
+        with self.lock:return self.current_center
 
     def release(self):
         with self.lock:
@@ -26,7 +46,7 @@ class Control:
 
     def state(self):
         with self.lock:
-            return self.requested, self.anchor, self.revision
+            return self.requested, self.center, self.revision
 
     def finish(self, revision):
         with self.lock:
@@ -40,7 +60,6 @@ class Detail:
         self.generation = 0
         self.meta = {'active': False}
         self.series = {}
-        self.baselines = {}
 
     def begin(self, center, rate, keys, correction):
         with self.lock:
@@ -49,7 +68,6 @@ class Detail:
                          'correction_status': correction, 'updates_per_second': 0.0,
                          'window_seconds': 1.0}
             self.series = {key: deque(maxlen=9000) for key in keys}
-            self.baselines = {}
 
     def update(self, **values):
         with self.lock:
@@ -63,13 +81,10 @@ class Detail:
             if points and (stamp < points[-1][0] or stamp == points[-1][0] and value is not None):
                 return
             points.append((stamp, value))
-            if value is not None:
-                self.baselines.setdefault(key, value)
 
-    def snapshot(self, key=None):
+    def snapshot(self):
         with self.lock:
-            return (self.generation, dict(self.meta), list(self.series),
-                    tuple(self.series.get(key, ())), self.baselines.get(key))
+            return self.generation, dict(self.meta), {key:tuple(points) for key,points in self.series.items()}
 
 
 def average(points, seconds=.5):
@@ -87,19 +102,3 @@ def average(points, seconds=.5):
         window.append((stamp, value)); total += value
         result.append((stamp, total / len(window)))
     return result
-
-
-def statistics(points, baseline=None):
-    valid = [(t, v) for t, v in points if v is not None]
-    if not valid:
-        return None
-    times, values = zip(*valid)
-    mean_t = math.fsum(times) / len(times)
-    mean_v = math.fsum(values) / len(values)
-    denominator = math.fsum((t - mean_t) ** 2 for t in times)
-    slope = math.fsum((t - mean_t) * (v - mean_v) for t, v in valid) / denominator if denominator else None
-    return {'last': points[-1][1], 'minimum': min(values), 'maximum': max(values),
-            'peak_to_peak': max(values) - min(values), 'mean': mean_v,
-            'change': values[-1] - baseline if baseline is not None else None,
-            'drift_per_minute': slope * 60 if slope is not None else None,
-            'count': len(valid)}

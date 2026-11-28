@@ -170,24 +170,24 @@ def draw(dc,width,height,end,series,references,transmitters,font):
     g.SelectObject(dc,old_font)
 
 
-def draw_detail(dc,width,height,points,span,font,full_scale=False):
-    """Zoomed raw samples plus a separately identified trailing average."""
+def draw_detail(dc,width,height,series,span,font,references,transmitters,full_scale=False):
+    """All held signals on one shared time/Hz scale, with table-matched colors."""
     import math
     from .detail import average
-    from .model import Target
     rect=W.RECT(0,0,width,height);u.FillRect(dc,C.byref(rect),g.GetStockObject(0))
     old_font=g.SelectObject(dc,font);g.SetBkMode(dc,1)
     def text(value,box,color=0x605040,right=False):
         g.SetTextColor(dc,color);r=W.RECT(*box)
         u.DrawTextW(dc,value,-1,C.byref(r),0x8824|(2 if right else 0))
-    left=86;right=width-20;top=32;bottom=height-32
-    if not points:
-        text('Hold a band to collect detailed drift readings.',(20,40,width-20,80))
-        g.SelectObject(dc,old_font);return
-    end=points[-1][0];start=max(points[0][0],end-span);duration=max(1,end-start)
-    raw=[(t-start,v) for t,v in points if t>=start]
-    smoothed=[(t-start,v) for t,v in average(points) if t>=start]
-    values=[v for _,v in raw+smoothed if v is not None]
+    left=86;right=width-20;top=24;bottom=height-32
+    groups=[('references',references),('transmitters',transmitters)]
+    keys=[(group,t.hz) for group,targets in groups for t in targets if (group,t.hz) in series]
+    end=max((series[key][-1][0] for key in keys if series[key]),default=0)
+    first=min((series[key][0][0] for key in keys if series[key]),default=0)
+    start=max(first,end-span);duration=max(1,end-start)
+    raw={key:[(t-start,v) for t,v in series[key] if t>=start] for key in keys}
+    smoothed={key:[(t-start,v) for t,v in average([(t,v) for t,v in series[key] if t>=start-.5]) if t>=start] for key in keys}
+    values=[v for points in list(raw.values())+list(smoothed.values()) for _,v in points if v is not None]
     if full_scale:low,high,ticks=chart_ticks(values,bottom-top)
     else:
         lo=min(values,default=-.5);hi=max(values,default=.5)
@@ -215,10 +215,7 @@ def draw_detail(dc,width,height,points,span,font,full_scale=False):
         if low<=v<=high:
             pen=g.CreatePen(0,1,TARGET_COLOR);old_pen=g.SelectObject(dc,pen)
             line(left,y(v),right,y(v));g.SelectObject(dc,old_pen);g.DeleteObject(pen)
-    text('Frequency error · Hz',(12,2,220,24),0x303030)
-    text('Green: within ±100 Hz',(width-220,2,width-12,24),TARGET_COLOR,True)
-    dummy=Target('detail',1)
-    curves(dc,[('transmitters',[dummy])],{('transmitters',1):raw},(left,top,right,bottom),duration,low,high,75,1)
-    curves(dc,[('transmitters',[dummy])],{('transmitters',1):smoothed},(left,top,right,bottom),duration,low,high,255,2)
-    if not values:text('No valid signal in this time range',(left+10,top+15,right,top+45))
+    text('Hz',(12,0,70,22),0x303030)
+    curves(dc,groups,raw,(left,top,right,bottom),duration,low,high,75,1)
+    curves(dc,groups,smoothed,(left,top,right,bottom),duration,low,high,255,2)
     g.SelectObject(dc,old_font)
