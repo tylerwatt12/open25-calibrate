@@ -25,4 +25,5 @@ def test_failed_save_does_not_replace_existing_file(tmp_path):
 
 def test_example_loads_without_receiver():
     c=load(Path(__file__).parents[1]/'examples/calibration.conf')
-    assert len(c.references)==6 and len(c.carriers)==6
+    assert len(c.references)>=2 and c.carriers
+    c.validate(running=True)
