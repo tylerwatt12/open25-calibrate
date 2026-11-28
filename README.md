@@ -2,10 +2,17 @@
 
 **Check your radio’s transmit frequency with an SDR and a Windows PC.**
 
+[![Donate via GitHub Sponsors](https://img.shields.io/badge/Donate-GitHub%20Sponsors-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/tylerwatt12?metadata_project=open25-calibrate)
+[![Donate via Ko-fi](https://img.shields.io/badge/Donate-Ko--fi-FF6433?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/kd8zmm)
+
 Open25 Calibrate helps with frequency alignment for P25-capable radios and
 transmitters. It shows how far your signal is above
 or below the intended frequency. You make the adjustment using your radio’s
 own calibration controls or tuning software.
+
+![Open25 Calibrate with reference and transmitter tables and a shared frequency-error chart showing the green ±100 Hz target](docs/images/open25-calibrate.png)
+
+*Application screenshot with example frequencies and simulated readings.*
 
 ## What you need
 
