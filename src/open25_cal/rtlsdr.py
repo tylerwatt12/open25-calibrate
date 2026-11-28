@@ -50,12 +50,15 @@ def devices(library=None):
         result.append((index, identity))
     return result
 
+def supports_sample_rate(rate):
+    return type(rate) is int and (225001<=rate<=300000 or 900001<=rate<=2400000)
+
 class RTLSDR:
     def __init__(self, index, identity, library=None, sample_rate=None, gain=14):
         self.index, self.identity, self.library = index, identity, library
         self.serial = identity[2]
-        self.sample_rate = sample_rate or 2400000
-        if not 225001 <= self.sample_rate <= 2400000 or 300000 < self.sample_rate <= 900000:
+        self.sample_rate = 2400000 if sample_rate is None else sample_rate
+        if not supports_sample_rate(self.sample_rate):
             raise ValueError("RTL-SDR sample rate must be 225001–300000 or 900001–2400000 Hz")
         self.gain = gain
         self._device = C.c_void_p()

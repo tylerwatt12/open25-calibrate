@@ -79,6 +79,23 @@ def keyed_capture(burst, start=.2):
     return x.astype(np.complex64)
 
 
+def test_two_p25_references_have_independent_errors_in_one_shared_capture():
+    from open25_cal.engine import capture_center,measurement
+    from open25_cal.model import Target,scale
+    targets=[Target.from_entry('772'),Target.from_entry('772.025')]
+    ppm=.07;center=capture_center(targets,RATE,ppm)
+    errors=[23.,-31.]
+    channels=[p25_reference(waveform=waveform,offset=target.hz/scale(ppm)+error-center-TARGET,
+                            snr=40,seed=seed)
+              for target,error,waveform,seed in zip(targets,errors,('c4fm','cqpsk'),(7,9))]
+    iq=channels[0]+.7*channels[1]+.4
+    rows=[measurement(iq,RATE,center,target,ppm,estimator='p25',reference=True) for target in targets]
+    assert all(row['accepted'] for row in rows)
+    for row,error in zip(rows,errors):
+        assert abs(row['error_hz']-error)<3
+        assert row['details']['sync_bits']>=48
+
+
 class DSPTests(unittest.TestCase):
     def test_signed_c4fm_offsets(self):
         for offset in [-1800.2, -315.7, 0, 429.3, 2100.7]:

@@ -7,4 +7,5 @@ python -m PyInstaller --noconfirm --clean --windowed --onedir --name Open25SDRCa
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 Copy-Item README.md dist/Open25SDRCalibrate/README.md
 Copy-Item examples/calibration.conf dist/Open25SDRCalibrate/example-calibration.conf
-Compress-Archive -Force dist/Open25SDRCalibrate dist/Open25SDRCalibrate-windows-x64.zip
+python tools/package-windows.py
+if ($LASTEXITCODE) { exit $LASTEXITCODE }

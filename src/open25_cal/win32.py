@@ -137,6 +137,10 @@ class App:
         self.closing = False
         self.controls = {}
         self.devices = []
+        self.rate_choices = [None]
+        self.supported_rates = None
+        self.auto_rate = None
+        self.rate_query_error = None
         self.cell_values = {}
         self.display_rows = {}
         self.show_history = True
@@ -164,15 +168,18 @@ class App:
         u.AppendMenuW(self.menu,0x10,file_menu,'File');u.AppendMenuW(self.menu,0x10,view_menu,'View');u.AppendMenuW(self.menu,0x10,help_menu,'Help')
         u.SetMenu(self.hwnd,self.menu)
         self.bold=g.CreateFontW(-17,0,0,0,600,0,0,0,1,0,0,0,0,'Segoe UI')
-        self.chart_font=g.CreateFontW(-14,0,0,0,400,0,0,0,1,0,0,0,0,'Segoe UI')
+        self.chart_font=g.CreateFontW(-14,0,0,0,400,0,0,0,1,0,0,5,0,'Segoe UI')
         self.font=g.CreateFontW(-16,0,0,0,400,0,0,0,1,0,0,0,0,'Segoe UI')
-        def control(key,cls,text='',style=0):
+        def control(key,cls,text='',style=0,parent=None,exstyle=0):
             if cls=='STATIC':style|=0x100 # receive mouse events for native hover tips
-            h=u.CreateWindowExW(0,cls,text,0x50000000|style,0,0,1,1,self.hwnd,C.c_void_p(key),self.instance,None)
+            h=u.CreateWindowExW(exstyle,cls,text,0x50000000|style,0,0,1,1,
+                                self.hwnd if parent is None else parent,C.c_void_p(key),self.instance,None)
             if not h: raise C.WinError(C.get_last_error())
             self.controls[key]=h;u.SendMessageW(h,0x30,self.font,1)
         control(1,'STATIC','Receiver')
         control(2,'COMBOBOX','',0x00210003)
+        control(11,'STATIC','MSPS')
+        control(12,'COMBOBOX','',0x00210003)
         control(3,'BUTTON','Refresh',0x10000)
         control(4,'STATIC','Gain')
         control(5,'EDIT','14',0x00810080)
@@ -214,17 +221,20 @@ class App:
         chart_class=self.class_name+'Chart'
         chart_wc=WNDCLASS(3,self.chart_proc_ref,0,0,self.instance,None,u.LoadCursorW(None,C.c_void_p(32512)),C.c_void_p(6),None,chart_class)
         if not u.RegisterClassW(C.byref(chart_wc)):raise C.WinError(C.get_last_error())
-        control(40,'BUTTON','Drift · session',7)
+        control(40,'BUTTON','Drift · session · Hz',7)
         u.SendMessageW(self.controls[40],0x30,self.bold,1)
-        control(41,chart_class,'')
-        control(42,'BUTTON','Clear',0x10000)
+        control(41,chart_class,'',0x02000000,exstyle=0x10000) # clip children; tab into header button
+        control(42,'BUTTON','Clear',0x10000,parent=self.controls[41])
         self.tooltip=u.CreateWindowExW(8,'tooltips_class32',None,0x80000003,0,0,0,0,self.hwnd,None,self.instance,None)
         u.SendMessageW(self.tooltip,0x418,0,320)
         for key,tip in [(14,'Correction applied numerically to TX readings.'),
+                        (12,'Samples per second, in millions. Stop reception before changing.'),
                         (17,'Stable: recent SDR repeatability is within 25 Hz; monitoring continues.'),
                         (18,'Recent correction spread, scaled to the highest TX frequency.'),
                         (15,'Rolling 90-second averages. Sync BER uses P25 sync bits only.'),
-                        (25,'Reference display units.'),(35,'Transmitter display units.')]:
+                        (25,'Reference table units: SDR correction. The chart shows error after correction.'),
+                        (35,'Transmitter table units. The chart always uses Hz.'),
+                        (40,'Frequency error after SDR correction. Green band: TX target within ±100 Hz. Zero is on frequency; positive is high, negative is low. Dashed references; solid transmitters. Colors match the table swatches.')]:
             self.add_tip(self.controls[key],tip)
         for base in (20,30):
             self.add_tip(self.controls[base+4],base+4)
@@ -247,13 +257,49 @@ class App:
     def load_fields(self):
         dirty=self.dirty
         self.set_text(5,f'{self.config.gain:g}');self.set_text(7,f'{self.config.ppm:.6f}')
+        self.render_rates(self.config.sample_rate)
         self.dirty=dirty;self.file_label()
 
     def file_label(self): u.SetWindowTextW(self.hwnd,'Open25 SDR Calibrate — '+self.path.name+(' *' if self.dirty else ''))
 
     def read_fields(self):
-        c=copy.deepcopy(self.config);c.gain=float(self.text(5));c.ppm=float(self.text(7));c.validate()
+        c=copy.deepcopy(self.config);c.gain=float(self.text(5));c.ppm=float(self.text(7))
+        c.sample_rate=self.selected_rate();c.validate()
         return c
+
+    def selected_rate(self):
+        index=u.SendMessageW(self.controls[12],0x147,0,0)
+        return self.rate_choices[index] if 0<=index<len(self.rate_choices) else None
+
+    def render_rates(self,desired):
+        rates=self.supported_rates or []
+        self.rate_choices=[None]+rates
+        unavailable=desired is not None and desired not in rates
+        if unavailable:self.rate_choices.append(desired)
+        h=self.controls[12];u.SendMessageW(h,0x14B,0,0)
+        for rate in self.rate_choices:
+            label=(f'Auto ({self.auto_rate/1e6:g})' if self.auto_rate else 'Auto') if rate is None else f'{rate/1e6:g}'
+            if rate is not None and rate not in rates:label+=' (saved)'
+            buffer=C.create_unicode_buffer(label);u.SendMessageW(h,0x143,0,C.addressof(buffer))
+        u.SendMessageW(h,0x14E,self.rate_choices.index(desired),0)
+        tip='Millions of samples per second. A higher rate receives a wider range of frequencies together and uses more USB and CPU capacity. Auto keeps the receiver default. Stop before changing; Save keeps your choice.'
+        if unavailable and self.supported_rates is not None:
+            tip='The saved rate is unavailable on this receiver. Choose Auto or a listed rate. '+tip
+        if self.rate_query_error:tip=self.rate_query_error+' '+tip
+        self.tips[h]=tip
+
+    def update_rates(self):
+        if self.worker is not None:return
+        desired=self.selected_rate();index=u.SendMessageW(self.controls[2],0x147,0,0)
+        self.supported_rates=None;self.auto_rate=None;self.rate_query_error=None
+        if 0<=index<len(self.devices):
+            selected=self.devices[index]
+            try:
+                self.supported_rates=receivers.sample_rates(selected,desired)
+                self.auto_rate=min(self.supported_rates) if selected['kind']=='airspy' else 2400000
+            except (OSError,RuntimeError,ValueError) as error:
+                self.rate_query_error=f'Could not read receiver rates: {error}. Stop other receiver programs and click Refresh.'
+        self.render_rates(desired)
 
     def file_dialog(self,save=False):
         buf=C.create_unicode_buffer(str(self.path),32768)
@@ -277,11 +323,14 @@ class App:
         self.config=c;self.path=path;self.dirty=False;self.file_label()
 
     def refresh(self):
+        selected=self.text(2)
         self.devices,errors=receivers.devices()
         h=self.controls[2];u.SendMessageW(h,0x14B,0,0)
         for d in self.devices:
             b=C.create_unicode_buffer(d['label']);u.SendMessageW(h,0x143,0,C.addressof(b))
-        u.SendMessageW(h,0x14E,0,0)
+        index=next((i for i,d in enumerate(self.devices) if d['label']==selected),0)
+        u.SendMessageW(h,0x14E,index,0)
+        self.update_rates()
         self.error_text=None if self.devices else 'No receiver. '+ ' | '.join(errors)
         self.set_text(17,'Ready' if self.devices else 'No receiver')
         self.tips[self.controls[17]]=self.error_text or 'Start to measure references and transmitters.'
@@ -320,7 +369,7 @@ class App:
         self.layout()
 
     def enable(self,running):
-        for key in (2,3,5,7,8,21,22,23,31,32,33):u.EnableWindow(self.controls[key],not running)
+        for key in (2,3,5,7,8,12,21,22,23,31,32,33):u.EnableWindow(self.controls[key],not running)
         u.EnableWindow(self.controls[9],running)
         for key in (1001,1002,1003):u.EnableMenuItem(self.menu,key,1 if running else 0)
         u.DrawMenuBar(self.hwnd)
@@ -330,6 +379,8 @@ class App:
         config=self.read_fields();config.validate(running=True)
         index=u.SendMessageW(self.controls[2],0x147,0,0)
         if not 0<=index<len(self.devices):raise ValueError('Select a receiver')
+        if config.sample_rate is not None and self.supported_rates is not None and config.sample_rate not in self.supported_rates:
+            raise ValueError('This receiver does not support the saved MSPS rate. Choose Auto or a listed rate.')
         dev=receivers.open_receiver(self.devices[index],config)
         if not self.history.snapshot()[1]:self.history.clear()
         self.stop.clear();self.report=None;self.render_lists();self.enable(True)
@@ -346,6 +397,8 @@ class App:
         try:
             self.report=self.reports.get_nowait();self.render_lists()
             r=self.report;s=r['stability'];ppm='—' if r['correction'] is None else f'{r["ppm"]:+.6f} PPM'
+            if self.selected_rate() is None and r.get('sample_rate') and self.auto_rate!=r['sample_rate']:
+                self.auto_rate=r['sample_rate'];self.render_rates(None)
             spread='—' if s['repeatability_hz'] is None else f'{s["repeatability_hz"]:.1f}'
             self.set_text(14,ppm)
             self.error_text=r.get('error')
@@ -357,30 +410,44 @@ class App:
         except queue.Empty:pass
         if self.worker is not None and not self.worker.is_alive():
             self.worker.join();self.worker=None;self.enable(False)
+            if not self.closing:self.update_rates()
         if self.closing and self.worker is None:u.DestroyWindow(self.hwnd)
 
     def layout(self):
         if not self.controls:return
         rect=W.RECT();u.GetClientRect(self.hwnd,C.byref(rect));w,h=rect.right,rect.bottom
-        positions={1:(16,18,65,24),2:(84,12,w-644,230),3:(w-550,12,85,28),4:(w-450,18,38,22),5:(w-410,12,55,28),
+        positions={1:(16,18,65,24),2:(84,12,w-819,230),11:(w-720,18,50,24),12:(w-665,12,105,230),
+                   3:(w-550,12,85,28),4:(w-450,18,38,22),5:(w-410,12,55,28),
                    6:(w-340,18,75,22),7:(w-260,12,85,28),8:(w-160,12,65,28),9:(w-85,12,70,28),
-                   19:(12,48,w-24,46),17:(20,62,175,26),14:(205,62,185,26),18:(405,62,w-545,26),15:(w-125,62,115,26)}
+                   19:(12,48,w-24,46),17:(24,62,175,26),14:(205,62,185,26),18:(405,62,w-545,26),15:(w-139,62,115,26)}
         y=104
-        available=max(60,(h-(430 if self.show_history else 260))//2)
+        inset=12;toolbar_top=26;body_top=64;section_gap=12
+        # Keep controls below the native group-box caption, with the same
+        # content inset and bottom padding in the tables and chart.
+        chart_min=220 if self.show_history else 0
+        available=max(60,(h-y-2*(body_top+inset+section_gap)-14-chart_min)//2)
         for base in (20,30):
             count=u.SendMessageW(self.controls[base+4],0x1004,0,0)
-            table_h=min(available,34+26*max(3,count))
-            positions.update({base:(12,y,w-24,table_h+54),base+5:(w-490,y+8,85,140),base+1:(w-390,y+8,150,27),
-                              base+2:(w-230,y+8,100,27),base+3:(w-120,y+8,95,27),base+4:(24,y+42,w-48,table_h)})
+            row_h=25;item=W.RECT();item.left=0
+            if count and u.SendMessageW(self.controls[base+4],0x100E,0,C.addressof(item)):
+                row_h=max(20,item.bottom-item.top)
+            header=W.RECT();u.GetClientRect(u.SendMessageW(self.controls[base+4],0x101F,0,0),C.byref(header))
+            table_h=min(available,max(26,header.bottom-header.top)+row_h*max(3,count)+4)
+            positions.update({base:(12,y,w-24,body_top+table_h+inset),base+5:(w-490,y+toolbar_top,85,140),
+                              base+1:(w-390,y+toolbar_top,150,27),base+2:(w-230,y+toolbar_top,100,27),
+                              base+3:(w-120,y+toolbar_top,95,27),base+4:(24,y+body_top,w-48,table_h)})
             widths=(190,(w-398)//3,(w-398)//3,(w-398)//3,140)
             for i,width in enumerate(widths):u.SendMessageW(self.controls[base+4],0x101E,i,width)
-            y+=table_h+66
-        chart_h=max(160,h-y-14)
-        positions.update({40:(12,y,w-24,chart_h),42:(w-110,y+6,85,27),41:(24,y+31,w-48,chart_h-43)})
+            y+=body_top+table_h+inset+section_gap
+        chart_h=max(220,h-y-14)
+        positions.update({40:(12,y,w-24,chart_h),42:(w-48-95,0,95,27),
+                          41:(24,y+toolbar_top,w-48,chart_h-toolbar_top-inset)})
         for key in (40,41,42):u.ShowWindow(self.controls[key],8 if self.show_history else 0)
         for key,box in positions.items():u.MoveWindow(self.controls[key],*box,True)
 
     def chart_proc(self,hwnd,message,wparam,lparam):
+        if message==0x111 and wparam==42:
+            self.command(42);return 0
         if message in (0xF,0x318):
             rect=W.RECT();u.GetClientRect(hwnd,C.byref(rect));w,h=rect.right,rect.bottom
             if w<=0 or h<=0:return 0
@@ -401,16 +468,26 @@ class App:
 
     def draw_table(self,draw):
         if draw.draw.stage in (1,0x10001):return 0x20
-        if draw.draw.stage==0x30001 and not u.SendMessageW(draw.draw.header.hwnd,0x102C,int(draw.draw.item),2)&2:
+        if draw.draw.stage==0x30002 and draw.subitem==0:
+            row=int(draw.draw.item);key=int(draw.draw.header.id)
+            if row<len(self.display_rows.get(key,[])):
+                rect=W.RECT();rect.left=0
+                if u.SendMessageW(draw.draw.header.hwnd,0x100E,row,C.addressof(rect)):
+                    width=u.SendMessageW(draw.draw.header.hwnd,0x101D,0,0)
+                    chart.swatch(draw.draw.dc,rect.left+width-34,(rect.top+rect.bottom)//2,row,key==24)
+            return 0
+        if draw.draw.stage==0x30001:
             row=int(draw.draw.item);key=int(draw.draw.header.id)
             rows=self.display_rows.get(key,[])
-            draw.background=0xF2F2F2 if row%2 else 0xFFFFFF
-            draw.text_color=TEXT
-            if row<len(rows):
-                elapsed=self.report['elapsed_seconds'] if self.report else 0
-                ready=self.report['stability']['ready'] if self.report else False
-                if not rows[row].get('accepted'):draw.text_color=GRAY
-                if draw.subitem==4:draw.text_color=row_status(rows[row],key==24,elapsed,ready)[1]
+            if not u.SendMessageW(draw.draw.header.hwnd,0x102C,row,2)&2:
+                draw.background=0xF2F2F2 if row%2 else 0xFFFFFF
+                draw.text_color=TEXT
+                if row<len(rows):
+                    elapsed=self.report['elapsed_seconds'] if self.report else 0
+                    ready=self.report['stability']['ready'] if self.report else False
+                    if not rows[row].get('accepted'):draw.text_color=GRAY
+                    if draw.subitem==4:draw.text_color=row_status(rows[row],key==24,elapsed,ready)[1]
+            if draw.subitem==0:return 0x10 # request postpaint for the trace swatch
         return 0
 
     def add_tip(self,hwnd,meaning):
@@ -429,17 +506,19 @@ class App:
         row=rows[index];elapsed=self.report['elapsed_seconds'] if self.report else 0
         ready=self.report['stability']['ready'] if self.report else False
         if hit.subitem==3:return '90-second average; P25 sync bits only.'
-        if hit.subitem==0 and row['known_hz'] in (self.report or {}).get('sampling_frequency_hz',[]):return 'Sampling this frequency.'
+        if hit.subitem==0:
+            sampling='Sampling this frequency. ' if row['known_hz'] in (self.report or {}).get('sampling_frequency_hz',[]) else ''
+            return sampling+('Dashed reference' if meaning==24 else 'Solid transmitter')+' trace; color matches the chart.'
         return row_status(row,meaning==24,elapsed,ready)[2]
 
     def command(self,key):
         if key in (1001,1002,1003) and self.worker is not None:return
         if key==1004:u.SendMessageW(self.hwnd,0x10,0,0)
-        elif key==1005:u.MessageBoxW(self.hwnd,'Open25 SDR Calibrate 0.5.0\nNative Windows SDR calibration.','About Open25 SDR Calibrate',0x40)
+        elif key==1005:u.MessageBoxW(self.hwnd,'Open25 SDR Calibrate 0.8.0\nNative Windows SDR calibration.','About Open25 SDR Calibrate',0x40)
         elif key==1006:
             self.show_history=not self.show_history
             u.CheckMenuItem(self.menu,1006,8 if self.show_history else 0);self.layout()
-        elif key==1007:u.MessageBoxW(self.hwnd,'✓ Used / within ±100 Hz\n◇ Excluded reference\n↑ Raise TX offset   ↓ Lower TX offset\n○ SDR settling\n— No fresh reading   ▶ Sampling\n\nHover over a row for details.','Symbols',0x40)
+        elif key==1007:u.MessageBoxW(self.hwnd,'✓ Used / within ±100 Hz\n◇ Excluded reference\n↑ Raise TX offset   ↓ Lower TX offset\n○ SDR settling\n— No fresh reading   ▶ Sampling\n\nTable color swatches match chart lines.\nDashed: references. Solid: transmitters.\nChart: Hz error after SDR correction.\nZero: on frequency. Positive: high. Negative: low.\n\nHover over a row for details.','Symbols',0x40)
         elif key==42:self.history.clear();u.InvalidateRect(self.controls[41],None,False)
         elif key==3:self.refresh()
         elif key==8:self.start()
@@ -477,6 +556,10 @@ class App:
                 if key in (5,7) and notification==0x300:
                     self.dirty=True
                     self.file_label()
+                elif key==12 and notification==1:
+                    self.dirty=True;self.file_label()
+                    self.render_rates(self.selected_rate())
+                elif key==2 and notification==1:self.update_rates()
                 elif key in (25,35) and notification==1:self.render_lists()
                 elif notification==0:self.command(key)
                 return 0

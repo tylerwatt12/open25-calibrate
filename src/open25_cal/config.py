@@ -19,8 +19,8 @@ class Config:
         scale(self.ppm)
         if not math.isfinite(self.gain):
             raise ValueError('Gain must be finite')
-        if self.sample_rate is not None and self.sample_rate <= 0:
-            raise ValueError('Sample rate must be positive')
+        if self.sample_rate is not None and (type(self.sample_rate) is not int or self.sample_rate <= 0):
+            raise ValueError('Sample rate must be a positive whole number of samples per second')
         for rows in (self.references, self.carriers):
             if len({t.hz for t in rows}) != len(rows):
                 raise ValueError('Frequency already listed')

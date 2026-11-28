@@ -42,8 +42,14 @@ Enter MHz values such as `771.83125`, without units or names. Use your own local
 reference frequencies. To delete a frequency, select its row and click **Remove**.
 Stop reception before editing frequencies or receiver settings.
 
+**MSPS** chooses how wide a range the SDR receives at once. **Auto** keeps the
+receiver's default rate. To receive more nearby references together, click
+**Stop**, choose a higher listed rate, then **Start**. Higher rates use more USB
+and computer capacity. **File → Save** keeps your choice for next time.
+
 Both tables run together. The app keeps checking the references while measuring
-your radio.
+your radio. Nearby frequencies are listened to together, for both references
+and transmitters. The SDR retunes when frequencies are too far apart.
 
 ## Check and adjust your radio
 
@@ -93,9 +99,15 @@ on your reference signals.
 `calibration.conf`. The default file loads next time. Use **Save as** and **Open**
 for separate setups.
 
-The bottom charts show drift during this session. **Clear** clears the charts;
-**View → Drift history** hides or shows them. History stays in memory and is
-lost when you close the app.
+The bottom chart shows frequency error in **Hz**, after correcting the SDR.
+Zero means on frequency; positive means too high, negative means too low.
+References use dashed lines and your transmitters use solid lines, all on the
+same scale. Match each line to the color swatch beside its frequency in the
+tables. The green band marks the transmitter target of **−100 to +100 Hz**.
+The reference table still shows the SDR correction amount.
+
+**Clear** clears the chart; **View → Drift history** hides or shows it. History
+stays in memory and is lost when you close the app.
 
 ## If something is not working
 

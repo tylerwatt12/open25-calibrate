@@ -5,7 +5,7 @@ For normal use, see the [README](../README.md).
 
 ## Validation
 
-Version 0.5.0 passed 114 tests and 63 measurement subtests on Windows 11 x64.
+Version 0.8.0 passed 156 tests and 63 measurement subtests on Windows 11 x64.
 Live reception was checked with an Airspy and P25 modem transmitters. Generic
 and Blog RTL-SDR support has automated checks; physical RTL-SDR and XTS-specific
 alignment have not been bench-qualified in this project.
@@ -21,6 +21,18 @@ FNE or the radio itself. It measures RF received by the SDR.
 - Transmitter columns show corrected error; positive means TX is high.
 - **Last** is the latest valid capture; **Average** covers the last 90 seconds.
   Each table has a PPM/Hz selector. Reference units default to PPM, TX to Hz.
+- Nearby references share one IQ capture, as do nearby transmitters. Both use
+  the same bandwidth grouping and off-center tuning rules, recalculated with
+  the current SDR correction. Each frequency is measured separately from that
+  shared capture. A full reference sweep still contributes one correction and
+  one stability estimate, regardless of how many groups it contains.
+- The MSPS selector stores the existing integer-Hz `sample_rate` setting; Auto
+  leaves it unset. Airspy choices are queried from the exact selected serial
+  while stopped, without configuring or streaming the device. Auto uses the
+  lowest advertised Airspy rate, or 2.4 MSPS on RTL-SDR. RTL choices stay in its
+  supported rate ranges and retain valid custom rates from existing profiles.
+  Rate changes are locked during reception. Unsupported saved choices remain
+  visible and are rejected before Start instead of silently changing the file.
 - **✓** means a used reference, or TX within **±100 Hz** with a stable SDR.
   **◇** marks an excluded reference. **↑/↓** show which way to change the
   RF frequency change to make using the radio’s alignment controls. Hover for the amount.
@@ -33,6 +45,17 @@ FNE or the radio itself. It measures RF received by the SDR.
 - **View → Drift history** hides/shows the chart without clearing its data.
   File actions are in **File** (Ctrl+O, Ctrl+S, Ctrl+Shift+S); the title marks
   unsaved settings with `*`. Display-unit changes do not change calibration.
+- The chart uses one shared Hz axis for corrected frequency error, with zero
+  always visible. References are dashed, transmitters solid; colored line
+  swatches beside table frequencies replace the chart legend. Reference table
+  columns continue to show SDR correction, rather than corrected error.
+  Both kinds of chart sample retain the correction used at capture; later
+  correction updates never rewrite history. Failed captures and Stop leave gaps.
+  Native GDI+ draws antialiased traces at subpixel positions; this smooths the
+  rendered edges without averaging the data. The Hz axis is symmetric with
+  rounded ticks and always includes the green ±100 Hz TX target band. Elapsed
+  time has intermediate ticks. Table heights use native row/header metrics to
+  leave more room for the chart, with Clear inside its compact header.
 - SDR stability checks **25 Hz** peak-to-peak repeatability at the highest TX
   frequency, at least three sweeps spanning 45 seconds, and at least two controls.
   It is a continuing indicator, never a separate step or automatic stop.

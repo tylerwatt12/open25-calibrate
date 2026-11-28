@@ -1,7 +1,8 @@
-"""One session's chart samples, shared by the measurement worker and GUI.
+"""One session's corrected Hz errors, shared by the measurement worker and GUI.
 
 No disk writes. Older samples are condensed in place, retaining the complete
 session time span without unbounded memory growth. A gap is never a zero value.
+Each value retains the SDR correction used at capture, for references and TX.
 """
 import math
 import threading
@@ -48,7 +49,7 @@ class History:
             return self.end,{key:tuple(points) for key,points in self.series.items()}
 
 
-def line_segments(points, bounds, duration, low, high):
+def line_segments(points, bounds, duration, low, high, subpixel=False):
     """Map to pixels, retaining min/max per horizontal pixel and signal gaps."""
     left,top,right,bottom=bounds
     segments=[];segment=[];bucket=[];column=None
@@ -63,10 +64,35 @@ def line_segments(points, bounds, duration, low, high):
             flush()
             if segment:segments.append(segment);segment=[]
             column=None;continue
-        x=left+round((right-left)*at/max(duration,1))
-        y=bottom-round((bottom-top)*(value-low)/(high-low))
-        if x!=column:flush();column=x
+        raw_x=left+(right-left)*at/max(duration,1)
+        raw_y=bottom-(bottom-top)*(value-low)/(high-low)
+        pixel=left+round((right-left)*at/max(duration,1))
+        x,y=(raw_x,raw_y) if subpixel else (pixel,bottom-round((bottom-top)*(value-low)/(high-low)))
+        if pixel!=column:flush();column=pixel
         bucket.append((at,x,y))
     flush()
     if segment:segments.append(segment)
     return segments
+
+
+def chart_ticks(values, pixels, target=100):
+    """A symmetric Hz axis with rounded ticks and room for the target band."""
+    extent=max([target*1.25]+[abs(value)*1.08 for value in values])
+    desired=2*extent/max(2,min(6,pixels//32))
+    magnitude=10**math.floor(math.log10(desired))
+    step=next(value*magnitude for value in (1,2,2.5,5,10) if value*magnitude>=desired)
+    count=math.ceil(extent/step)
+    return -count*step,count*step,[i*step for i in range(-count,count+1)]
+
+
+def time_ticks(duration, pixels):
+    """Round elapsed-time intervals, retaining the exact final timestamp."""
+    if duration<=0:return [0]
+    desired=duration/max(2,min(8,pixels//140))
+    choices=(1,2,5,10,15,30,60,120,300,600,900,1800,3600,7200,14400,21600,43200,86400)
+    step=next((value for value in choices if value>=desired),math.ceil(desired/86400)*86400)
+    ticks=[i*step for i in range(math.floor(duration/step)+1)]
+    if ticks[-1]!=duration:
+        if len(ticks)>1 and (duration-ticks[-1])/duration*pixels<72:ticks.pop()
+        ticks.append(duration)
+    return ticks

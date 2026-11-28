@@ -78,3 +78,11 @@ def test_open_failure_and_short_block_are_errors(lib):
         d.start();assert lib.ready.wait(1)
         raw=(C.c_ubyte*3)(1,2,3);d._receive(raw,3,None)
         with pytest.raises(RuntimeError,match='Invalid RTL'):d.read()
+
+def test_rtl_rate_choices_respect_driver_limits_and_preserve_valid_custom_rate():
+    from open25_cal import receivers
+    selected={'kind':'rtl'}
+    rates=receivers.sample_rates(selected,1800000)
+    assert 1800000 in rates and 2400000 in rates
+    assert all(rtlsdr.supports_sample_rate(rate) for rate in rates)
+    assert 10000000 not in receivers.sample_rates(selected,10000000)

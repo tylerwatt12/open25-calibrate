@@ -27,3 +27,15 @@ def test_example_loads_without_receiver():
     c=load(Path(__file__).parents[1]/'examples/calibration.conf')
     assert len(c.references)>=2 and c.carriers
     c.validate(running=True)
+
+@pytest.mark.parametrize('rate',[None,2500000,10000000])
+def test_selected_sample_rate_roundtrips_without_changing_frequencies(tmp_path,rate):
+    path=tmp_path/'sample-rate.conf';c=Config(sample_rate=rate)
+    c.add('references','771.8');c.add('carriers','433.1')
+    save(path,c)
+    assert load(path)==c
+    assert ('sample_rate =' in path.read_text()) is (rate is not None)
+
+@pytest.mark.parametrize('rate',[0,-1,True,2500000.5,float('nan')])
+def test_sample_rate_must_be_a_positive_integer(rate):
+    with pytest.raises(ValueError,match='whole number'):Config(sample_rate=rate).validate()

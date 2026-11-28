@@ -5,6 +5,10 @@ GREEN=0x087B12
 ORANGE=0x0080D8
 GRAY=0x808080
 TEXT=0x202020
+TRACE_COLORS=(0xC56B00,0x397C12,0x0082D3,0xA3498E,0x9B9C00,0x5757C9)
+
+def trace_color(index):
+    return TRACE_COLORS[index%len(TRACE_COLORS)]
 
 def row_status(row,reference,elapsed,ready):
     if not row.get('accepted'):

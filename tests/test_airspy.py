@@ -89,6 +89,24 @@ class AirspyTests(unittest.TestCase):
             self.assertTrue(airspy._Callback._flags_ & C._FUNCFLAG_CDECL)
         self.assertEqual(self.names()[-1], "close")
 
+    def test_rate_query_closes_exact_receiver_without_configuring_or_streaming(self):
+        rates=airspy.sample_rates('26A464DC2671694F',library='test-libairspy')
+        self.assertEqual(rates,[2500000,3000000,10000000])
+        self.assertEqual(self.names(),['open_sn','get_samplerates','get_samplerates','close'])
+        self.assertEqual(self.library.calls[0][1][1],0x26A464DC2671694F)
+
+    def test_failed_rate_query_still_closes_receiver(self):
+        self.library.fail['get_samplerates']=-1
+        with self.assertRaisesRegex(airspy.AirspyError,'sample-rate count'):
+            airspy.sample_rates('26A464DC2671694F',library='test-libairspy')
+        self.assertEqual(self.names(),['open_sn','get_samplerates','close'])
+
+    def test_selected_ten_msps_is_passed_to_native_receiver(self):
+        with self.receiver(sample_rate=10000000) as receiver:
+            self.assertEqual(receiver.sample_rate,10000000)
+            rate_args=next(args for name,args in self.library.calls if name=='set_samplerate')
+            self.assertEqual(rate_args[1],10000000)
+
     def test_transfer_abi_fields(self):
         self.assertEqual([name for name, _ in airspy._Transfer._fields_],
                          ["device", "ctx", "samples", "sample_count", "dropped_samples", "sample_type"])

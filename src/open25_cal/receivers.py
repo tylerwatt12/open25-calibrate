@@ -19,3 +19,9 @@ def open_receiver(selected, config):
         if config.gain != int(config.gain): raise ValueError('Airspy gain must be 0–21, whole numbers')
         return airspy.Airspy(selected['serial'], sample_rate=config.sample_rate, gain=int(config.gain))
     return rtlsdr.RTLSDR(selected['index'], selected['identity'], sample_rate=config.sample_rate, gain=config.gain)
+
+def sample_rates(selected, current=None):
+    if selected['kind']=='airspy':return airspy.sample_rates(selected['serial'])
+    rates=[1024000,1536000,2048000,2400000]
+    if rtlsdr.supports_sample_rate(current):rates.append(current)
+    return sorted(set(rates))

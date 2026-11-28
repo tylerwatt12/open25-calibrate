@@ -1,7 +1,13 @@
-"""Native GDI drift plots; the History object owns all samples."""
+"""Antialiased native Hz error plot; the History object owns all samples."""
+import atexit
 import ctypes as C
 from ctypes import wintypes as W
-from .history import line_segments
+from .history import line_segments,chart_ticks,time_ticks
+from .model import TX_LIMIT_HZ
+from .view import trace_color
+
+class BRUSH(C.Structure):
+    _fields_=[('style',W.UINT),('color',W.DWORD),('hatch',C.c_size_t)]
 
 u=C.WinDLL('user32');g=C.WinDLL('gdi32')
 for dll,name,args,result in [
@@ -12,15 +18,102 @@ for dll,name,args,result in [
     (g,'SetTextColor',[W.HDC,W.DWORD],W.DWORD),
     (g,'SetBkMode',[W.HDC,C.c_int],C.c_int),
     (g,'CreatePen',[C.c_int,C.c_int,W.DWORD],W.HPEN),
+    (g,'CreateSolidBrush',[W.DWORD],W.HBRUSH),
+    (g,'ExtCreatePen',[W.DWORD,W.DWORD,C.POINTER(BRUSH),W.DWORD,C.POINTER(W.DWORD)],W.HPEN),
     (g,'DeleteObject',[W.HANDLE],W.BOOL),
     (g,'MoveToEx',[W.HDC,C.c_int,C.c_int,C.c_void_p],W.BOOL),
     (g,'LineTo',[W.HDC,C.c_int,C.c_int],W.BOOL),
-    (g,'Polyline',[W.HDC,C.POINTER(W.POINT),C.c_int],W.BOOL),
-    (g,'Ellipse',[W.HDC,C.c_int,C.c_int,C.c_int,C.c_int],W.BOOL),
 ]:
     fn=getattr(dll,name);fn.argtypes,fn.restype=args,result
 
-PALETTE=(0xC56B00,0x397C12,0x0082D3,0xA3498E,0x9B9C00,0x5757C9)
+class POINTF(C.Structure):
+    _fields_=[('x',C.c_float),('y',C.c_float)]
+
+class STARTUP(C.Structure):
+    _fields_=[('version',W.UINT),('callback',C.c_void_p),('no_thread',W.BOOL),('no_codecs',W.BOOL)]
+
+p=C.WinDLL('gdiplus')
+for name,args,result in [
+    ('GdiplusStartup',[C.POINTER(C.c_size_t),C.POINTER(STARTUP),C.c_void_p],C.c_int),
+    ('GdiplusShutdown',[C.c_size_t],None),
+    ('GdipCreateFromHDC',[W.HDC,C.POINTER(C.c_void_p)],C.c_int),
+    ('GdipDeleteGraphics',[C.c_void_p],C.c_int),
+    ('GdipSetSmoothingMode',[C.c_void_p,C.c_int],C.c_int),
+    ('GdipSetPixelOffsetMode',[C.c_void_p,C.c_int],C.c_int),
+    ('GdipCreatePen1',[W.DWORD,C.c_float,C.c_int,C.POINTER(C.c_void_p)],C.c_int),
+    ('GdipSetPenDashArray',[C.c_void_p,C.POINTER(C.c_float),C.c_int],C.c_int),
+    ('GdipSetPenLineJoin',[C.c_void_p,C.c_int],C.c_int),
+    ('GdipDeletePen',[C.c_void_p],C.c_int),
+    ('GdipDrawLines',[C.c_void_p,C.c_void_p,C.POINTER(POINTF),C.c_int],C.c_int),
+    ('GdipCreateSolidFill',[W.DWORD,C.POINTER(C.c_void_p)],C.c_int),
+    ('GdipFillEllipse',[C.c_void_p,C.c_void_p,C.c_float,C.c_float,C.c_float,C.c_float],C.c_int),
+    ('GdipDeleteBrush',[C.c_void_p],C.c_int),
+]:
+    fn=getattr(p,name);fn.argtypes,fn.restype=args,result
+
+def _ok(status):
+    if status:raise OSError(f'Native chart renderer failed (GDI+ status {status})')
+
+_token=None
+
+def _start():
+    global _token
+    if _token is None:
+        token=C.c_size_t();startup=STARTUP(1,None,False,False)
+        _ok(p.GdiplusStartup(C.byref(token),C.byref(startup),None))
+        _token=token
+        atexit.register(p.GdiplusShutdown,token.value)
+
+TARGET_COLOR=0x4C8A2A
+TARGET_FILL=0xF0F8EF
+
+def _argb(color):
+    return 0xFF000000|((color&0xFF)<<16)|(color&0xFF00)|((color>>16)&0xFF)
+
+def curves(dc,groups,series,bounds,end,low,high):
+    """Antialias subpixel line geometry, retaining every measured peak and gap."""
+    _start() # after the application has set its DPI awareness
+    graphics=C.c_void_p();_ok(p.GdipCreateFromHDC(dc,C.byref(graphics)))
+    try:
+        _ok(p.GdipSetSmoothingMode(graphics,4))
+        _ok(p.GdipSetPixelOffsetMode(graphics,4))
+        for group,targets in groups:
+            for index,target in enumerate(targets):
+                segments=line_segments(series.get((group,target.hz),()),bounds,max(end,1),low,high,subpixel=True)
+                if not segments:continue
+                reference=group=='references';color=_argb(trace_color(index))
+                pen=C.c_void_p();brush=C.c_void_p()
+                _ok(p.GdipCreatePen1(color,1.5 if reference else 2.0,2,C.byref(pen)))
+                try:
+                    _ok(p.GdipSetPenLineJoin(pen,2))
+                    if reference:
+                        dashes=(C.c_float*2)(4,3);_ok(p.GdipSetPenDashArray(pen,dashes,2))
+                    for segment in segments:
+                        if len(segment)>1:
+                            points=(POINTF*len(segment))(*(POINTF(x,y) for x,y in segment))
+                            _ok(p.GdipDrawLines(graphics,pen,points,len(points)))
+                        else:
+                            if not brush.value:_ok(p.GdipCreateSolidFill(color,C.byref(brush)))
+                            x,y=segment[0];_ok(p.GdipFillEllipse(graphics,brush,x-2,y-2,4,4))
+                finally:
+                    if brush.value:p.GdipDeleteBrush(brush)
+                    p.GdipDeletePen(pen)
+    finally:p.GdipDeleteGraphics(graphics)
+
+def trace_pen(index,reference):
+    color=trace_color(index)
+    if not reference:return g.CreatePen(0,2,color)
+    # A normal CreatePen silently makes dashed lines solid above one pixel.
+    brush=BRUSH(0,color,0);dashes=(W.DWORD*2)(6,4)
+    return g.ExtCreatePen(0x10207,2,C.byref(brush),2,dashes) # geometric, flat ends, user dashes
+
+def swatch(dc,x,y,index,reference):
+    pen=trace_pen(index,reference);old=g.SelectObject(dc,pen)
+    background=g.SetBkMode(dc,1)
+    try:
+        g.MoveToEx(dc,x,y,None);g.LineTo(dc,x+26,y)
+    finally:
+        g.SetBkMode(dc,background);g.SelectObject(dc,old);g.DeleteObject(pen)
 
 def elapsed_label(seconds):
     seconds=int(seconds);minutes,seconds=divmod(seconds,60)
@@ -30,44 +123,48 @@ def elapsed_label(seconds):
 def draw(dc,width,height,end,series,references,transmitters,font):
     rect=W.RECT(0,0,width,height);u.FillRect(dc,C.byref(rect),g.GetStockObject(0))
     old_font=g.SelectObject(dc,font);g.SetBkMode(dc,1)
-    def text(value,box,color=0x303030,right=False):
+    def text(value,box,color=0x303030,right=False,center=False):
         g.SetTextColor(dc,color);r=W.RECT(*box)
-        u.DrawTextW(dc,value,-1,C.byref(r),0x8824|(2 if right else 0))
+        u.DrawTextW(dc,value,-1,C.byref(r),0x8824|(1 if center else 2 if right else 0))
     def line(x0,y0,x1,y1):g.MoveToEx(dc,x0,y0,None);g.LineTo(dc,x1,y1)
-    for index,(group,title,targets) in enumerate([
-        ('references','References · PPM',references),
-        ('transmitters','TX error · PPM',transmitters)]):
-        left=index*width//2+8;right=(index+1)*width//2-8
-        text(title,(left,0,right,20))
-        legend_rows=max(1,(len(targets)+2)//3)
-        plot_top=36+18*legend_rows;plot_bottom=max(plot_top+20,height-23)
-        bounds=(left+70,plot_top,right-8,plot_bottom)
-        values=[value for target in targets for _,value in series.get((group,target.hz),()) if value is not None]
-        low,high=(min(values),max(values)) if values else (-.01,.01)
-        pad=max((high-low)*.1,.005);low-=pad;high+=pad
-        grid=g.CreatePen(0,1,0xDDDDDD);old_pen=g.SelectObject(dc,grid)
-        for fraction in (0,.5,1):
-            y=round(plot_top+(plot_bottom-plot_top)*fraction)
-            line(bounds[0],y,bounds[2],y)
-            text(f'{high-(high-low)*fraction:+.4f}',(left,y-9,left+64,y+9),0x606060,True)
-        line(bounds[0],plot_top,bounds[0],plot_bottom)
-        text('00:00',(bounds[0],plot_bottom+2,bounds[0]+80,height),0x606060)
-        text(elapsed_label(end),(right-100,plot_bottom+2,right,height),0x606060,True)
-        g.SelectObject(dc,old_pen);g.DeleteObject(grid)
-        for i,target in enumerate(targets):
-            color=PALETTE[i%len(PALETTE)]
-            points=series.get((group,target.hz),())
-            has_values=any(value is not None for _,value in points)
-            pen=g.CreatePen(0,2,color);old_pen=g.SelectObject(dc,pen)
-            x=left+(i%3)*(right-left)//3;y=26+(i//3)*18
-            line(x,y+7,x+12,y+7)
-            text(f'{target.hz/1e6:.5f}',(x+17,y,right if i%3==2 else x+(right-left)//3,y+17),color if has_values else 0x808080)
-            for segment in line_segments(points,bounds,max(end,1),low,high):
-                if len(segment)>1:
-                    data=(W.POINT*len(segment))(*(W.POINT(x,y) for x,y in segment))
-                    g.Polyline(dc,data,len(data))
-                elif segment:
-                    x,y=segment[0];g.Ellipse(dc,x-2,y-2,x+2,y+2)
-            g.SelectObject(dc,old_pen);g.DeleteObject(pen)
-        if not values:text('Collecting…',(bounds[0]+8,plot_top+8,right,plot_top+30),0x808080)
+    left=8;right=width-16;plot_top=34;plot_bottom=max(plot_top+20,height-30)
+    bounds=(left+70,plot_top,right,plot_bottom)
+    text('Frequency error · Hz',(left,2,left+240,24))
+    text(f'Target ±{TX_LIMIT_HZ:g} Hz',(right-260,2,right-112,24),TARGET_COLOR,True)
+    groups=[('references',references),('transmitters',transmitters)]
+    values=[value for group,targets in groups for target in targets
+            for _,value in series.get((group,target.hz),()) if value is not None]
+    low,high,ticks=chart_ticks(values,plot_bottom-plot_top,TX_LIMIT_HZ)
+    def y_at(value):return plot_bottom-round((plot_bottom-plot_top)*(value-low)/(high-low))
+    band=W.RECT(bounds[0],y_at(TX_LIMIT_HZ),right,y_at(-TX_LIMIT_HZ))
+    brush=g.CreateSolidBrush(TARGET_FILL);u.FillRect(dc,C.byref(band),brush);g.DeleteObject(brush)
+    grid=g.CreatePen(0,1,0xEBE8E4);old_pen=g.SelectObject(dc,grid)
+    for value in ticks:
+        if value not in (-TX_LIMIT_HZ,0,TX_LIMIT_HZ):
+            y=y_at(value);line(bounds[0],y,right,y)
+    for at in time_ticks(end,right-bounds[0]):
+        x=bounds[0]+round((right-bounds[0])*at/max(end,1))
+        line(x,plot_top,x,plot_bottom)
+        if at==end and end>0:
+            text(elapsed_label(at),(x-84,plot_bottom+7,x,height),0x706050,True)
+        else:
+            text(elapsed_label(at),(x-42,plot_bottom+7,x+42,height),0x706050,center=True)
+    line(bounds[0],plot_bottom,right,plot_bottom)
+    g.SelectObject(dc,old_pen);g.DeleteObject(grid)
+    for value in sorted(set(ticks+[-TX_LIMIT_HZ,0,TX_LIMIT_HZ])):
+        y=y_at(value)
+        target=value in (-TX_LIMIT_HZ,TX_LIMIT_HZ)
+        if value not in (-TX_LIMIT_HZ,0,TX_LIMIT_HZ) and any(abs(y-y_at(v))<18 for v in (-TX_LIMIT_HZ,0,TX_LIMIT_HZ)):
+            continue
+        if target and abs(y-y_at(0))<18:continue
+        text('0' if value==0 else f'{value:+,.0f}',(left,y-10,bounds[0]-10,y+10),TARGET_COLOR if target else 0x706050,True)
+    for value in (-TX_LIMIT_HZ,TX_LIMIT_HZ):
+        pen=g.CreatePen(0,1,TARGET_COLOR);old_pen=g.SelectObject(dc,pen)
+        line(bounds[0],y_at(value),right,y_at(value))
+        g.SelectObject(dc,old_pen);g.DeleteObject(pen)
+    zero=g.CreatePen(0,1,0x9C897B);old_pen=g.SelectObject(dc,zero)
+    line(bounds[0],y_at(0),right,y_at(0))
+    g.SelectObject(dc,old_pen);g.DeleteObject(zero)
+    if values:curves(dc,groups,series,bounds,end,low,high)
+    else:text('Waiting for readings',(bounds[0]+12,y_at(0)+8,right,y_at(0)+28),0x808080)
     g.SelectObject(dc,old_font)

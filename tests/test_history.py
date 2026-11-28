@@ -1,6 +1,7 @@
 import math
 import threading
-from open25_cal.history import History,line_segments
+import pytest
+from open25_cal.history import History,line_segments,chart_ticks,time_ticks
 
 
 def test_entire_session_span_is_retained_with_bounded_points():
@@ -42,3 +43,31 @@ def test_worker_and_gui_can_clear_and_snapshot_without_races():
         h.snapshot();h.clear()
     worker.join()
     assert all(len(points)<=64 for points in h.snapshot()[1].values())
+
+
+def test_chart_axis_keeps_target_band_and_real_extremes_visible():
+    for values in ([],[0,30],[-171.7,174.8],[2500,-400],[.001]):
+        low,high,ticks=chart_ticks(values,200)
+        assert low==-high and low<-100<0<100<high
+        assert all(low<=value<=high for value in values)
+        assert 0 in ticks and ticks[0]==low and ticks[-1]==high
+        assert all(float(value).is_integer() for value in ticks)
+
+
+def test_elapsed_time_ticks_include_session_end_without_crowding():
+    assert time_ticks(0,1000)==[0]
+    for end in (65,1264,1314,7200,86400):
+        for width in (300,1000):
+            ticks=time_ticks(end,width)
+            assert ticks[0]==0 and ticks[-1]==end
+            assert all(0<=at<=end for at in ticks)
+            assert all((b-a)/end*width>=72 for a,b in zip(ticks,ticks[1:]))
+
+
+def test_subpixel_segments_keep_fractional_geometry_peaks_and_gaps():
+    points=[(.123,.21),(.124,.91),(.125,-.51),(.2,None),(.3,.15)]
+    segments=line_segments(points,(0,0,100,100),100,-1,1,subpixel=True)
+    assert len(segments)==2
+    assert min(y for _,y in segments[0])==pytest.approx(4.5)
+    assert max(y for _,y in segments[0])==pytest.approx(75.5)
+    assert any(x!=round(x) for segment in segments for x,_ in segment)

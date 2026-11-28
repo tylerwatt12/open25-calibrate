@@ -63,6 +63,34 @@ def _check(result: int, operation: str) -> None:
         raise AirspyError(f"{operation} failed (libairspy status {result})")
 
 
+def _sample_rates(lib, device):
+    count=C.c_uint32()
+    _check(lib.airspy_get_samplerates(device,C.byref(count),0),'Querying sample-rate count')
+    if not 0<count.value<=1024:
+        raise AirspyError('libairspy returned an invalid sample-rate count')
+    rates=(C.c_uint32*count.value)()
+    _check(lib.airspy_get_samplerates(device,rates,count.value),'Querying sample rates')
+    supported=sorted({int(rate) for rate in rates if rate>0})
+    if not supported:raise AirspyError('The receiver returned no usable sample rates')
+    return supported
+
+
+def sample_rates(serial: str, library: str | None = None) -> list[int]:
+    """Query this exact receiver, then close it without configuring or streaming."""
+    receiver=Airspy(serial,library=library)
+    receiver._lib=_load(library)
+    try:
+        _check(receiver._lib.airspy_open_sn(C.byref(receiver._device),int(receiver.serial,16)),
+               'Opening exact Airspy serial')
+        if not receiver._device.value:raise AirspyError('libairspy returned an empty device handle')
+        rates=_sample_rates(receiver._lib,receiver._device)
+    except BaseException:
+        receiver._close_on_error()
+        raise
+    receiver.close()
+    return rates
+
+
 def devices(library: str | None = None) -> list[str]:
     """List exact 64-bit serial numbers, without opening an arbitrary receiver."""
     lib = _load(library)
@@ -105,15 +133,7 @@ class Airspy:
             _check(self._lib.airspy_open_sn(C.byref(self._device), int(self.serial, 16)), "Opening exact Airspy serial")
             if not self._device.value:
                 raise AirspyError("libairspy returned an empty device handle")
-            count = C.c_uint32()
-            _check(self._lib.airspy_get_samplerates(self._device, C.byref(count), 0), "Querying sample-rate count")
-            if not 0 < count.value <= 1024:
-                raise AirspyError("libairspy returned an invalid sample-rate count")
-            rates = (C.c_uint32 * count.value)()
-            _check(self._lib.airspy_get_samplerates(self._device, rates, count.value), "Querying sample rates")
-            supported = [int(rate) for rate in rates if rate > 0]
-            if not supported:
-                raise AirspyError("The receiver returned no usable sample rates")
+            supported = _sample_rates(self._lib,self._device)
             self.sample_rate = self._requested_rate or min(supported)
             if self.sample_rate not in supported:
                 raise AirspyError(f"Unsupported sample rate {self.sample_rate}; available Hz: {supported}")
