@@ -96,6 +96,19 @@ def test_two_p25_references_have_independent_errors_in_one_shared_capture():
         assert row['details']['sync_bits']>=48
 
 
+def test_fast_p25_tracking_remeasures_shifted_windows_with_the_same_quality_gates():
+    x=p25_reference(offset=93,duration=1.5,snr=40)
+    initial=estimate(x[:RATE],RATE,TARGET,'p25')
+    shift=3744 # 1,872 samples at the estimator's 48 kHz input; changes symbol phase.
+    hint=dict(initial.details);hint['symbol_phase']=(hint['symbol_phase']-shift//2)%10
+    next_window=x[shift:shift+RATE]
+    fast=estimate(next_window,RATE,TARGET,'p25',hint=hint)
+    full=estimate(next_window,RATE,TARGET,'p25')
+    assert abs(fast.offset_hz-93)<3
+    assert abs(fast.offset_hz-full.offset_hz)<3
+    assert fast.details['sync_matches']>=5 and fast.details['regular_sync_fraction']>=.6
+
+
 class DSPTests(unittest.TestCase):
     def test_signed_c4fm_offsets(self):
         for offset in [-1800.2, -315.7, 0, 429.3, 2100.7]:

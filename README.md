@@ -116,6 +116,43 @@ The reference table still shows the SDR correction amount.
 **Clear** clears the chart; **View → Drift history** hides or shows it. History
 stays in memory and is lost when you close the app.
 
+## Watch detailed drift with Hi-res hold
+
+1. While running, select a reference or transmitter row, then click **Hi-res hold**
+   above the chart. Without a selected row, it holds the current receive band.
+2. The SDR stays on that band and continuously measures every listed signal
+   that fits. Frequencies outside the band wait until you resume scanning.
+3. In the separate **Drift detail** window, choose a signal and view the last
+   **10 seconds**, **60 seconds** or **5 minutes**. **Fine Hz scale** reveals small
+   movements; **Include ±100 Hz** shows the transmitter target boundaries.
+4. **Freeze chart** holds the display for inspection while measurements continue.
+   **Live view** catches up. **Resume scanning** returns to all your frequencies.
+
+The thin trace shows individual readings; the bold trace is a labeled **0.5-second
+average**. Move over the chart for a reading's time and Hz value. Statistics show
+minimum, maximum, peak-to-peak movement, change since hold, and drift in Hz/min
+over the visible time range. Reopen the window with **View → Hi-res drift detail**.
+
+Hold aims for up to **10 updates per second** and shows the actual rate. Each
+reading uses a **one-second measurement window**, overlapping the previous one.
+Faster refresh does not mean independent measurements or greater absolute
+accuracy. The rate depends on the PC, sample rate, signal count and reception.
+Quiet signals are checked up to twice per second. Missing signals leave gaps.
+
+**Live references** means at least two usable references in the held band are
+updating the correction. Otherwise **Correction held** keeps the last correction;
+**Uncalibrated · Start PPM** means no measured correction is available. Held
+correction cannot distinguish transmitter drift from SDR-clock drift, and the
+app does not show a confirmed green adjustment cue in that state. Reference
+checks resume when you return to scanning.
+
+Detailed history stays in memory, retaining up to 9,000 windows per signal.
+Starting another hold clears the detail view; the main session chart continues.
+
+![Hi-res hold detail window showing fine-scale frequency drift, individual readings, a display average and drift statistics](docs/images/hi-res-drift.png)
+
+*Detailed chart with example frequencies and simulated readings.*
+
 ## If something is not working
 
 - **No SDR listed:** close other SDR programs, check its Windows driver, then click **Refresh**.

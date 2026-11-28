@@ -5,7 +5,7 @@ For normal use, see the [README](../README.md).
 
 ## Validation
 
-Version 0.8.0 passed 156 tests and 63 measurement subtests on Windows 11 x64.
+Version 0.9.0 passed 176 tests and 63 measurement subtests on Windows 11 x64.
 Live reception was checked with an Airspy and P25 modem transmitters. Generic
 and Blog RTL-SDR support has automated checks; physical RTL-SDR and XTS-specific
 alignment have not been bench-qualified in this project.
@@ -83,6 +83,37 @@ absolute accuracy. Radio adjustment steps may be coarser than the displayed
 precision. Follow the radio’s own alignment procedure and retest after changes.
 
 ## Build and checks
+
+### Continuous drift acquisition
+
+Hi-res hold retains one receive stream and a fixed tuner center. A separate
+reader mixes each in-band signal, applies stateful antialias FIR decimation,
+and retains one second of 48 kHz IQ per channel. Mixer phase, rational-resampler
+phase and FIR state continue across native callback boundaries. Processing
+uses the latest window instead of accumulating obsolete analysis work. A native
+sample drop or queue overflow invalidates the stream and stops measurement.
+
+The estimator requests at most ten updates per second. P25 tracking reuses the
+previous timing phase/filter branch, adjusted for the exact channel sample
+position; it applies the existing sync-count, correlation, timing and error
+gates to fresh IQ. CW tracking uses the existing carrier/concentration checks.
+Tracking failure returns to full acquisition. Full searches repeat at least
+once a second; unavailable signals are probed twice per second. Achieved cadence
+is displayed. These overlapping one-second windows are correlated observations.
+
+Reference correction and the 90-second table/Sync BER aggregates use windows
+at least one second apart, avoiding repeated counts of the same sync bits.
+Only fresh in-band references participate, with one vote per frequency and at
+least two usable references required to update correction during hold. Fewer
+references freeze the correction and invalidate the confirmed TX adjustment
+cue. Readiness starts a fresh 45-second assessment on entering or leaving hold.
+
+Detailed statistics operate on unsmoothed Hz readings: range is max minus min,
+change is relative to the first valid reading in the hold, and drift is the
+least-squares slope against observation time, expressed in Hz/min over the
+selected range. The separate 0.5-second display average resets at signal gaps.
+Freezing the chart holds a UI snapshot while acquisition continues. Both the
+detail history (9,000 points/channel) and IQ buffers are bounded in RAM.
 
 Use 64-bit Windows Python 3.13:
 

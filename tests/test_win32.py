@@ -310,3 +310,68 @@ def test_hover_tool_registration_and_error_visibility(app):
                      'correction':None,'ppm':0,'listening':'Stopped','error':'Receiver unplugged'})
     app.tick()
     assert app.text(17)=='Receiver error' and app.tip_text(app.controls[17])=='Receiver unplugged'
+
+
+def test_hold_button_uses_selected_frequency_without_changing_saved_settings(app,monkeypatch):
+    from open25_cal.win32 import u,ITEM,HEADER
+    app.last_table=24
+    header=HEADER();header.id=34;header.code=-101
+    u.SendMessageW(app.hwnd,0x4E,34,C.addressof(header))
+    assert app.last_table==24 # rendering a row must not change the user's choice
+    header.code=-7;u.SendMessageW(app.hwnd,0x4E,34,C.addressof(header))
+    assert app.last_table==34
+    app.config.add('carriers','433.1');app.render_lists()
+    item=ITEM();item.state=2;item.state_mask=2
+    u.SendMessageW(app.controls[34],0x102B,0,C.addressof(item))
+    opened=[];monkeypatch.setattr(app,'open_detail',lambda:opened.append(True))
+    app.worker=object()
+    try:
+        app.command(43)
+        assert app.hold_control.get()==(True,433100000)
+        assert app.text(43)=='Resume scanning' and opened
+        assert not app.dirty
+        app.command(43)
+        assert not app.hold_control.get()[0] and app.text(43)=='Hi-res hold'
+    finally:app.worker=None
+
+
+def test_detail_chart_freeze_zoom_and_close_leave_measurements_and_data_intact(app):
+    from open25_cal.win32 import u,W
+    key=('transmitters',433100000)
+    app.detail.begin(433200000,2500000,[key],'Correction held')
+    for i in range(100):app.detail.add(key,i/10,40+i/100)
+    app.hold_control.request(key[1]);app.command(1008)
+    window=app.detail_window;before=window.current
+    assert window.keys==[key]
+    u.SendMessageW(window.hwnd,0x111,54,0)
+    app.detail.add(key,10,42);window.update()
+    assert window.current==before and app.detail.snapshot(key)[3][-1]==(10,42)
+    assert app.hold_control.get()[0]
+    u.SendMessageW(window.controls[52],0x14E,0,0)
+    u.SendMessageW(window.hwnd,0x111,52|(1<<16),0)
+    assert window.selected(52)==0
+    u.SendMessageW(window.hwnd,0x111,54,0)
+    assert window.current[3][-1]==(10,42)
+    u.MoveWindow(window.hwnd,0,0,820,500,True);window.layout()
+    u.GetWindowRect.argtypes=[W.HWND,C.POINTER(W.RECT)]
+    end=0
+    for key in (51,52,53,55):
+        rect=W.RECT();u.GetWindowRect(window.controls[key],C.byref(rect))
+        assert rect.left>=end;end=rect.right
+    u.SendMessageW(window.hwnd,0x10,0,0)
+    assert app.detail_window is None and app.hold_control.get()[0]
+
+
+def test_detail_renderer_draws_measured_points_and_separate_average(drawing_surface,monkeypatch):
+    from open25_cal import chart
+    labels=[];paths=[];draw=chart.u.DrawTextW;curves=chart.curves
+    def text(dc,value,*args):labels.append(value);return draw(dc,value,*args)
+    def trace(dc,groups,series,*args):paths.append(series);return curves(dc,groups,series,*args)
+    monkeypatch.setattr(chart.u,'DrawTextW',text);monkeypatch.setattr(chart,'curves',trace)
+    points=[(0,40),(.1,42),(.2,None),(.3,43),(.9,41)]
+    chart.draw_detail(drawing_surface,1000,300,points,60,chart.g.GetStockObject(17))
+    assert len(paths)==2
+    assert list(paths[0].values())[0]==points
+    assert list(paths[1].values())[0][1][1]==41
+    assert list(paths[1].values())[0][2][1] is None
+    assert 'Green: within ±100 Hz' in labels

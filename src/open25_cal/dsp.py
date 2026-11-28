@@ -185,7 +185,7 @@ def _rrc(sps=10, alpha=.2, span=10):
     return h / np.sqrt(np.sum(h*h))
 
 
-def _p25_sync(x, rate, coarse, snr):
+def _p25_sync(x, rate, coarse, snr, hint=None):
     """Measure carrier phase against repeated known P25 frame synchronization.
 
     TIA-102.BAAA-B 7.3/Table 15 and 8.2/Table 20 define the 48-bit sync and
@@ -202,8 +202,10 @@ def _p25_sync(x, rate, coarse, snr):
     base = x * np.exp(-2j * np.pi * coarse * np.arange(len(x)) / rate)
     rows = []
     for filtered in (False, True):
+        if hint is not None and filtered != hint['matched_filter']:
+            continue
         y = signal.fftconvolve(base, _rrc(), mode="valid") if filtered else base
-        for phase in range(10):
+        for phase in ([hint['symbol_phase']] if hint is not None else range(10)):
             symbols = y[phase::10]
             differential = symbols[1:] * np.conj(symbols[:-1])
             differential /= np.maximum(abs(differential), np.finfo(float).tiny)
@@ -332,7 +334,7 @@ def _cw(x, rate, f, p, snr):
         "uncertainty_kind": "approximate 95% statistical only"})
 
 
-def estimate(iq, sample_rate, target_offset_hz, waveform="c4fm"):
+def estimate(iq, sample_rate, target_offset_hz, waveform="c4fm", hint=None):
     """Measure signal center relative to the requested target, in receiver Hz.
 
     CQPSK is qualified on synthetic RRC-DQPSK, not field-qualified LSM captures.
@@ -343,6 +345,16 @@ def estimate(iq, sample_rate, target_offset_hz, waveform="c4fm"):
     if waveform == "auto":
         x = _active(x, rate)
     f, p, coarse, snr = _spectrum(x, rate, require_signal=False)
+    if hint is not None:
+        # A fast remeasurement uses fresh IQ and the same acceptance gates.
+        # Invalid tracking falls back to full acquisition; no value is reused.
+        try:
+            if hint.get('waveform') == 'p25-sync':
+                return _p25_sync(x, rate, coarse, snr, hint)
+            if hint.get('estimator', hint.get('waveform')) == 'cw' and snr >= 4:
+                return _cw(x, rate, f, p, snr)
+        except ValueError:
+            pass
     if waveform in ("p25", "auto"):
         try:
             return _p25_sync(x, rate, coarse, snr)

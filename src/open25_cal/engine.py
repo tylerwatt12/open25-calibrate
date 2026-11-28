@@ -27,11 +27,11 @@ def samples(device, seconds: float, stop=None) -> np.ndarray:
 
 def measurement(iq, rate: float, center: float, target: Target, ppm: float,
                 estimator: str = "auto", current_offset_hz: float | None = None,
-                reference: bool = False) -> dict:
+                reference: bool = False, tracking=None) -> dict:
     from .dsp import estimate
     raw_target = target.hz / scale(ppm)
     try:
-        e = estimate(iq, rate, raw_target - center, estimator)
+        e = estimate(iq, rate, raw_target - center, estimator, hint=tracking) if tracking else estimate(iq, rate, raw_target - center, estimator)
         raw = raw_target + e.offset_hz
         row = {"at": utc(), "name": target.name, "known_hz": target.hz,
                "accepted": True, "raw_hz": raw,
@@ -75,7 +75,7 @@ def capture_center(group, rate, ppm):
 
 
 
-def run(config, dev, stop, notify, history=None):
+def run(config, dev, stop, notify, history=None, control=None, detail=None):
     refs, carriers = config.references, config.carriers
     ppm, correction = config.ppm, None
     reference_rows = {t.hz: {"known_hz": t.hz, "accepted": False, "error": "WAITING"} for t in refs}
@@ -87,11 +87,14 @@ def run(config, dev, stop, notify, history=None):
     began = time.monotonic()
     listening = "Starting"
     sampling = []
+    held = None
     report = {"kind": "calibration", "started_at": utc(), "receiver": dev.serial,
               "FNE_connection": False, "tx_limit_hz": TX_LIMIT_HZ}
     def publish():
         elapsed = time.monotonic() - began
         stability = assess(estimates, target_hz, elapsed, usable)
+        if held is not None and held['correction_status'] != 'Live references':
+            stability['ready'] = False
         for reference, rows in [(True, reference_rows), (False, tx_rows)]:
             for frequency, row in rows.items():
                 values = recent[reference, frequency]
@@ -104,6 +107,7 @@ def run(config, dev, stop, notify, history=None):
                     row.update(tx_recommendation(row["raw_hz"], frequency, ppm))
         report.update(ppm=ppm, correction=correction, stability=stability,
                       elapsed_seconds=elapsed, listening=listening, sampling_frequency_hz=list(sampling),
+                      hold=held,
                       references=list(reference_rows.values()), transmitters=list(tx_rows.values()))
         notify(report)
 
@@ -117,6 +121,130 @@ def run(config, dev, stop, notify, history=None):
 
     def running():
         return not stop.is_set()
+
+    def hold_if_requested(default_center):
+        nonlocal held, ppm, correction, usable, sampling, listening
+        if control is None or not control.get()[0] or not running():
+            return
+        from .stream import Bank
+        requested, anchor, revision = control.state()
+        if not requested:return
+        targets = refs + carriers
+        center = default_center
+        if anchor is not None:
+            group = next((group for group in capture_groups(targets, dev.sample_rate, ppm)
+                          if any(t.hz == anchor for t in group)), None)
+            if group is None:
+                control.finish(revision)
+                return
+            center = capture_center(group, dev.sample_rate, ppm)
+        half = min(.4 * dev.sample_rate, dev.sample_rate / 2 - 11001)
+        entries = [(group, target) for group, rows in [('references', refs), ('transmitters', carriers)]
+                   for target in rows if abs(target.hz / scale(ppm) - center) < half]
+        if not entries:
+            control.finish(revision)
+            return
+        offsets = {(group, target.hz): target.hz / scale(ppm) - center for group, target in entries}
+        status = 'Correction held' if correction else 'Uncalibrated · Start PPM'
+        held = {'center_hz': center, 'sample_rate': dev.sample_rate, 'correction_status': status}
+        if detail is not None:
+            detail.begin(center, dev.sample_rate, offsets, status)
+        # Out-of-band rows cannot remain eligible for live correction or show
+        # an old green TX cue while this band is held.
+        for group, rows in [('references', reference_rows), ('transmitters', tx_rows)]:
+            for hz, row in rows.items():
+                row['accepted'] = False
+                if group == 'references': row['used_for_correction'] = False
+                if history is not None: history.add(group, hz, time.monotonic(), None)
+        estimates.clear(); usable = 0
+        sampling = [t.hz for _, t in entries]
+        listening = 'Hi-res hold'
+        publish()
+        previous = 0
+        last_statistics = -math.inf
+        frames = []
+        tracking = {}
+        probes = {}
+        try:
+            dev.tune(center)
+            with dev.capture():
+                samples(dev, .25, stop)
+                with Bank(dev, offsets) as bank:
+                    while running() and control.state() == (True, anchor, revision):
+                        snapshot = bank.latest(previous, stop)
+                        if snapshot is None: break
+                        previous, stamp, channels, position = snapshot
+                        captured = stamp - began
+                        count_statistics = captured - last_statistics >= 1.0
+                        for group, target in entries:
+                            key = group, target.hz
+                            hint = None
+                            prior = tracking.get(key)
+                            if prior and not count_statistics:
+                                hint = dict(prior[1])
+                                if 'symbol_phase' in hint:
+                                    hint['symbol_phase'] = (hint['symbol_phase'] - (position - prior[0])) % 10
+                            if not prior and stamp - probes.get(key, -math.inf) < .5:
+                                if history is not None: history.add(group, target.hz, stamp, None)
+                                if detail is not None: detail.add(key, stamp, None)
+                                continue
+                            row = measurement(channels[key], 48000, center + offsets[key], target, ppm,
+                                              estimator='p25' if group == 'references' else 'auto',
+                                              reference=group == 'references', tracking=hint)
+                            probes[key] = stamp
+                            if row['accepted']: tracking[key] = (position, row['details'])
+                            else: tracking.pop(key, None)
+                            row['elapsed_seconds'] = captured
+                            rows = reference_rows if group == 'references' else tx_rows
+                            old = rows[target.hz]
+                            if group == 'references':
+                                row['used_for_correction'] = old.get('used_for_correction', False)
+                            # Preserve the last value and age on a failed measurement.
+                            if row['accepted']: rows[target.hz] = row
+                            else:
+                                old['accepted'] = False
+                                if group == 'references': old['used_for_correction'] = False
+                            value = row.get('error_hz') if row['accepted'] else None
+                            if history is not None: history.add(group, target.hz, stamp, value)
+                            if detail is not None: detail.add(key, stamp, value)
+                            if count_statistics and row['accepted']:
+                                recent[group == 'references', target.hz].append((captured, row['raw_hz'],
+                                    row['details'].get('sync_bit_errors', 0), row['details'].get('sync_bits', 0)))
+                        if count_statistics:
+                            live = [reference_rows[t.hz] for group, t in entries if group == 'references']
+                            candidate = combine_references(live) if any(r['accepted'] for r in live) else None
+                            usable = candidate['used_reference_count'] if candidate else 0
+                            if usable >= 2:
+                                correction, ppm = candidate, candidate['ppm']
+                                held['correction_status'] = 'Live references'
+                                estimates.append({'elapsed_seconds': captured, 'ppm': ppm})
+                            else:
+                                held['correction_status'] = 'Correction held' if correction else 'Uncalibrated · Start PPM'
+                                estimates.append({'elapsed_seconds': captured, 'ppm': None})
+                                for row in live: row['used_for_correction'] = False
+                            estimates[:] = [p for p in estimates if p['elapsed_seconds'] >= captured - 90]
+                            last_statistics = captured
+                        frames.append(stamp); frames[:] = frames[-30:]
+                        rate = (len(frames) - 1) / (frames[-1] - frames[0]) if len(frames) > 1 else 0.0
+                        if detail is not None:
+                            detail.update(correction_status=held['correction_status'], updates_per_second=rate)
+                        publish()
+                        # Acquisition has its own reader; wait here to limit UI/
+                        # estimation cadence without ever throttling the SDR.
+                        stop.wait(max(0.0, .1 - (time.monotonic() - stamp)))
+        finally:
+            if detail is not None:
+                detail.update(active=False)
+                for group, target in entries: detail.add((group, target.hz), time.monotonic(), None)
+            for group, rows in [('references', reference_rows), ('transmitters', tx_rows)]:
+                for hz, row in rows.items():
+                    row['accepted'] = False
+                    if group == 'references': row['used_for_correction'] = False
+                    if history is not None: history.add(group, hz, time.monotonic(), None)
+            control.finish(revision); held = None
+            estimates.clear(); usable = 0; sampling = []
+            listening = 'Resuming scan' if running() else 'Stopped'
+            publish()
 
     publish()
     try:
@@ -153,12 +281,14 @@ def run(config, dev, stop, notify, history=None):
                         estimates.append({"elapsed_seconds": now, "ppm": candidate["ppm"] if candidate else None})
                         estimates[:] = [p for p in estimates if p["elapsed_seconds"] >= now - 90]
                     publish()
+                    hold_if_requested(center)
                     for group in capture_groups(carriers,dev.sample_rate,ppm):
                         if not running():
                             break
                         sampling = [target.hz for target in group]
                         listening = "TX"
                         publish()
+                        hold_if_requested(center)
                         center = capture_center(group,dev.sample_rate,ppm)
                         iq, captured = capture(center, .5)
                         for target in group:
@@ -178,6 +308,7 @@ def run(config, dev, stop, notify, history=None):
         report["error"] = str(error)
         usable = 0
     finally:
+        if control is not None: control.release()
         for group,rows in [('references',reference_rows),('transmitters',tx_rows)]:
             for row in rows.values():
                 row['accepted']=False

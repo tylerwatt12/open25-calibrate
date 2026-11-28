@@ -12,6 +12,7 @@ import uuid
 from . import config as settings, receivers, engine
 from .view import COLUMNS, cells, row_status, GREEN, ORANGE, GRAY, TEXT
 from .history import History
+from .detail import Control, Detail
 from . import chart
 
 if sys.platform != 'win32':
@@ -147,6 +148,10 @@ class App:
         self.tips = {}
         self.error_text = None
         self.history=History()
+        self.hold_control=Control()
+        self.detail=Detail()
+        self.detail_window=None
+        self.last_table=34
         self.instance = k.GetModuleHandleW(None)
         self.proc = WNDPROC(self.window_proc)
         self.class_name = 'Open25SDRCalibrate'+uuid.uuid4().hex
@@ -163,6 +168,7 @@ class App:
         for key,label in [(1001,'Open…\tCtrl+O'),(1002,'Save\tCtrl+S'),(1003,'Save as…\tCtrl+Shift+S'),(1004,'Exit')]:
             u.AppendMenuW(file_menu,0,key,label)
         u.AppendMenuW(view_menu,8,1006,'Drift history')
+        u.AppendMenuW(view_menu,0,1008,'Hi-res drift detail')
         u.AppendMenuW(help_menu,0,1007,'Symbols')
         u.AppendMenuW(help_menu,0,1005,'About')
         u.AppendMenuW(self.menu,0x10,file_menu,'File');u.AppendMenuW(self.menu,0x10,view_menu,'View');u.AppendMenuW(self.menu,0x10,help_menu,'Help')
@@ -225,6 +231,8 @@ class App:
         u.SendMessageW(self.controls[40],0x30,self.bold,1)
         control(41,chart_class,'',0x02000000,exstyle=0x10000) # clip children; tab into header button
         control(42,'BUTTON','Clear',0x10000,parent=self.controls[41])
+        control(43,'BUTTON','Hi-res hold',0x10000,parent=self.controls[41])
+        control(44,'BUTTON','Drift detail…',0x10000,parent=self.controls[41])
         self.tooltip=u.CreateWindowExW(8,'tooltips_class32',None,0x80000003,0,0,0,0,self.hwnd,None,self.instance,None)
         u.SendMessageW(self.tooltip,0x418,0,320)
         for key,tip in [(14,'Correction applied numerically to TX readings.'),
@@ -234,6 +242,8 @@ class App:
                         (15,'Rolling 90-second averages. Sync BER uses P25 sync bits only.'),
                         (25,'Reference table units: SDR correction. The chart shows error after correction.'),
                         (35,'Transmitter table units. The chart always uses Hz.'),
+                        (43,'Pause frequency hopping and continuously measure the band around the selected row, or the current band. Opens the detailed chart. Resume scanning to visit all frequencies again.'),
+                        (44,'Open the separate detailed drift chart. Freeze chart pauses only its display; measurements keep running.'),
                         (40,'Frequency error after SDR correction. Green band: TX target within ±100 Hz. Zero is on frequency; positive is high, negative is low. Dashed references; solid transmitters. Colors match the table swatches.')]:
             self.add_tip(self.controls[key],tip)
         for base in (20,30):
@@ -243,7 +253,7 @@ class App:
             try:self.config=settings.load(self.path)
             except Exception as e:self.error(e)
         self.load_fields();self.dirty=False;self.file_label();self.render_lists();self.layout();self.enable(False)
-        u.SetTimer(self.hwnd,1,200,None)
+        u.SetTimer(self.hwnd,1,100,None)
         if visible:u.ShowWindow(self.hwnd,5)
         if discover:self.refresh()
 
@@ -371,6 +381,7 @@ class App:
     def enable(self,running):
         for key in (2,3,5,7,8,12,21,22,23,31,32,33):u.EnableWindow(self.controls[key],not running)
         u.EnableWindow(self.controls[9],running)
+        u.EnableWindow(self.controls[43],running)
         for key in (1001,1002,1003):u.EnableMenuItem(self.menu,key,1 if running else 0)
         u.DrawMenuBar(self.hwnd)
 
@@ -383,15 +394,35 @@ class App:
             raise ValueError('This receiver does not support the saved MSPS rate. Choose Auto or a listed rate.')
         dev=receivers.open_receiver(self.devices[index],config)
         if not self.history.snapshot()[1]:self.history.clear()
+        self.hold_control.release()
         self.stop.clear();self.report=None;self.render_lists();self.enable(True)
         def notify(report):
             try:self.reports.get_nowait()
             except queue.Empty:pass
             self.reports.put_nowait(copy.deepcopy(report))
         def work():
-            engine.run(config,dev,self.stop,notify,self.history)
+            engine.run(config,dev,self.stop,notify,self.history,self.hold_control,self.detail)
         self.worker=threading.Thread(target=work)
         self.worker.start()
+
+    def open_detail(self):
+        if self.detail_window is None:
+            from .detail_window import DetailWindow
+            self.detail_window=DetailWindow(self)
+        else:u.ShowWindow(self.detail_window.hwnd,5)
+
+    def toggle_hold(self):
+        if self.worker is None:return
+        if self.hold_control.get()[0]:self.hold_control.release()
+        else:
+            anchor=None
+            for key in (self.last_table,24 if self.last_table==34 else 34):
+                index=u.SendMessageW(self.controls[key],0x100C,-1,2)
+                rows=self.display_rows.get(key,[])
+                if 0<=index<len(rows):anchor=rows[index]['known_hz'];break
+            self.hold_control.request(anchor)
+            self.open_detail()
+        self.set_text(43,'Resume scanning' if self.hold_control.get()[0] else 'Hi-res hold')
 
     def tick(self):
         try:
@@ -403,14 +434,19 @@ class App:
             self.set_text(14,ppm)
             self.error_text=r.get('error')
             stopped=r['listening']=='Stopped'
-            self.set_text(17,'Receiver error' if self.error_text else 'Stopped' if stopped else '✓ SDR stable' if s['ready'] else '◷ SDR settling')
+            hold=r.get('hold')
+            self.set_text(17,'Receiver error' if self.error_text else 'Stopped' if stopped else hold['correction_status'] if hold and hold['correction_status']!='Live references' else '✓ SDR stable' if s['ready'] else '◷ SDR settling')
             self.tips[self.controls[17]]=self.error_text or ('Stopped.' if stopped else 'Recent repeatability is within 25 Hz; monitoring continues.' if s['ready'] else 'Measuring SDR stability; TX values are still provisional.')
             self.set_text(18,f'Spread {spread} / 25 Hz')
+            self.set_text(43,'Resume scanning' if self.hold_control.get()[0] else 'Hi-res hold')
+            if hold and hold['correction_status']!='Live references':
+                self.tips[self.controls[17]]='Reference correction is fixed while this band is held. Drift can include the SDR clock. Resume scanning for fresh reference checks.'
             u.InvalidateRect(self.controls[41],None,False)
         except queue.Empty:pass
         if self.worker is not None and not self.worker.is_alive():
             self.worker.join();self.worker=None;self.enable(False)
             if not self.closing:self.update_rates()
+        if self.detail_window is not None:self.detail_window.update()
         if self.closing and self.worker is None:u.DestroyWindow(self.hwnd)
 
     def layout(self):
@@ -441,13 +477,14 @@ class App:
             y+=body_top+table_h+inset+section_gap
         chart_h=max(220,h-y-14)
         positions.update({40:(12,y,w-24,chart_h),42:(w-48-95,0,95,27),
+                          43:(w-48-389,0,140,27),44:(w-48-237,0,130,27),
                           41:(24,y+toolbar_top,w-48,chart_h-toolbar_top-inset)})
-        for key in (40,41,42):u.ShowWindow(self.controls[key],8 if self.show_history else 0)
+        for key in (40,41,42,43,44):u.ShowWindow(self.controls[key],8 if self.show_history else 0)
         for key,box in positions.items():u.MoveWindow(self.controls[key],*box,True)
 
     def chart_proc(self,hwnd,message,wparam,lparam):
-        if message==0x111 and wparam==42:
-            self.command(42);return 0
+        if message==0x111 and wparam in (42,43,44):
+            self.command(wparam);return 0
         if message in (0xF,0x318):
             rect=W.RECT();u.GetClientRect(hwnd,C.byref(rect));w,h=rect.right,rect.bottom
             if w<=0 or h<=0:return 0
@@ -514,12 +551,14 @@ class App:
     def command(self,key):
         if key in (1001,1002,1003) and self.worker is not None:return
         if key==1004:u.SendMessageW(self.hwnd,0x10,0,0)
-        elif key==1005:u.MessageBoxW(self.hwnd,'Open25 SDR Calibrate 0.8.0\nNative Windows SDR calibration.','About Open25 SDR Calibrate',0x40)
+        elif key==1005:u.MessageBoxW(self.hwnd,'Open25 SDR Calibrate 0.9.0\nNative Windows SDR calibration.','About Open25 SDR Calibrate',0x40)
         elif key==1006:
             self.show_history=not self.show_history
             u.CheckMenuItem(self.menu,1006,8 if self.show_history else 0);self.layout()
         elif key==1007:u.MessageBoxW(self.hwnd,'✓ Used / within ±100 Hz\n◇ Excluded reference\n↑ Raise TX offset   ↓ Lower TX offset\n○ SDR settling\n— No fresh reading   ▶ Sampling\n\nTable color swatches match chart lines.\nDashed: references. Solid: transmitters.\nChart: Hz error after SDR correction.\nZero: on frequency. Positive: high. Negative: low.\n\nHover over a row for details.','Symbols',0x40)
         elif key==42:self.history.clear();u.InvalidateRect(self.controls[41],None,False)
+        elif key==43:self.toggle_hold()
+        elif key in (44,1008):self.open_detail()
         elif key==3:self.refresh()
         elif key==8:self.start()
         elif key==9:self.stop.set();self.set_text(17,'Stopping…')
@@ -545,6 +584,7 @@ class App:
                     tip.text=C.cast(self.tip_buffer,W.LPWSTR);return 0
                 if header.code==-12 and header.id in (24,34):
                     return self.draw_table(C.cast(lparam,C.POINTER(LISTDRAW)).contents)
+                if header.code in (-2,-7) and header.id in (24,34):self.last_table=header.id
             if message==0x138:
                 if u.GetDlgCtrlID(lparam)==17:
                     g.SetTextColor(wparam,ORANGE if self.error_text or 'settling' in self.text(17) else GREEN if 'stable' in self.text(17) else GRAY);g.SetBkMode(wparam,1)
@@ -589,6 +629,7 @@ class App:
             if msg.message==0x100 and msg.wParam in (ord('O'),ord('S')) and u.GetKeyState(0x11)&0x8000:
                 u.SendMessageW(self.hwnd,0x111,1001 if msg.wParam==ord('O') else 1003 if u.GetKeyState(0x10)&0x8000 else 1002,0)
                 continue
+            if self.detail_window is not None and u.IsDialogMessageW(self.detail_window.hwnd,C.byref(msg)):continue
             if not u.IsDialogMessageW(self.hwnd,C.byref(msg)):
                 u.TranslateMessage(C.byref(msg));u.DispatchMessageW(C.byref(msg))
 

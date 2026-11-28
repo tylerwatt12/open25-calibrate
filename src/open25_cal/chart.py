@@ -70,7 +70,7 @@ TARGET_FILL=0xF0F8EF
 def _argb(color):
     return 0xFF000000|((color&0xFF)<<16)|(color&0xFF00)|((color>>16)&0xFF)
 
-def curves(dc,groups,series,bounds,end,low,high):
+def curves(dc,groups,series,bounds,end,low,high,alpha=255,stroke=None):
     """Antialias subpixel line geometry, retaining every measured peak and gap."""
     _start() # after the application has set its DPI awareness
     graphics=C.c_void_p();_ok(p.GdipCreateFromHDC(dc,C.byref(graphics)))
@@ -81,9 +81,9 @@ def curves(dc,groups,series,bounds,end,low,high):
             for index,target in enumerate(targets):
                 segments=line_segments(series.get((group,target.hz),()),bounds,max(end,1),low,high,subpixel=True)
                 if not segments:continue
-                reference=group=='references';color=_argb(trace_color(index))
+                reference=group=='references';color=(_argb(trace_color(index))&0xFFFFFF)|(alpha<<24)
                 pen=C.c_void_p();brush=C.c_void_p()
-                _ok(p.GdipCreatePen1(color,1.5 if reference else 2.0,2,C.byref(pen)))
+                _ok(p.GdipCreatePen1(color,stroke or (1.5 if reference else 2.0),2,C.byref(pen)))
                 try:
                     _ok(p.GdipSetPenLineJoin(pen,2))
                     if reference:
@@ -130,7 +130,7 @@ def draw(dc,width,height,end,series,references,transmitters,font):
     left=8;right=width-16;plot_top=34;plot_bottom=max(plot_top+20,height-30)
     bounds=(left+70,plot_top,right,plot_bottom)
     text('Frequency error · Hz',(left,2,left+240,24))
-    text(f'Target ±{TX_LIMIT_HZ:g} Hz',(right-260,2,right-112,24),TARGET_COLOR,True)
+    text(f'Target ±{TX_LIMIT_HZ:g} Hz',(left+240,2,left+380,24),TARGET_COLOR)
     groups=[('references',references),('transmitters',transmitters)]
     values=[value for group,targets in groups for target in targets
             for _,value in series.get((group,target.hz),()) if value is not None]
@@ -167,4 +167,58 @@ def draw(dc,width,height,end,series,references,transmitters,font):
     g.SelectObject(dc,old_pen);g.DeleteObject(zero)
     if values:curves(dc,groups,series,bounds,end,low,high)
     else:text('Waiting for readings',(bounds[0]+12,y_at(0)+8,right,y_at(0)+28),0x808080)
+    g.SelectObject(dc,old_font)
+
+
+def draw_detail(dc,width,height,points,span,font,full_scale=False):
+    """Zoomed raw samples plus a separately identified trailing average."""
+    import math
+    from .detail import average
+    from .model import Target
+    rect=W.RECT(0,0,width,height);u.FillRect(dc,C.byref(rect),g.GetStockObject(0))
+    old_font=g.SelectObject(dc,font);g.SetBkMode(dc,1)
+    def text(value,box,color=0x605040,right=False):
+        g.SetTextColor(dc,color);r=W.RECT(*box)
+        u.DrawTextW(dc,value,-1,C.byref(r),0x8824|(2 if right else 0))
+    left=86;right=width-20;top=32;bottom=height-32
+    if not points:
+        text('Hold a band to collect detailed drift readings.',(20,40,width-20,80))
+        g.SelectObject(dc,old_font);return
+    end=points[-1][0];start=max(points[0][0],end-span);duration=max(1,end-start)
+    raw=[(t-start,v) for t,v in points if t>=start]
+    smoothed=[(t-start,v) for t,v in average(points) if t>=start]
+    values=[v for _,v in raw+smoothed if v is not None]
+    if full_scale:low,high,ticks=chart_ticks(values,bottom-top)
+    else:
+        lo=min(values,default=-.5);hi=max(values,default=.5)
+        pad=max(.25,(hi-lo)*.15);lo-=pad;hi+=pad
+        desired=(hi-lo)/max(2,min(7,(bottom-top)//40))
+        magnitude=10**math.floor(math.log10(desired))
+        step=next(x*magnitude for x in (1,2,2.5,5,10) if x*magnitude>=desired)
+        low=math.floor(lo/step)*step;high=math.ceil(hi/step)*step
+        ticks=[low+i*step for i in range(round((high-low)/step)+1)]
+    def y(v):return bottom-round((bottom-top)*(v-low)/(high-low))
+    def line(x0,y0,x1,y1):g.MoveToEx(dc,x0,y0,None);g.LineTo(dc,x1,y1)
+    band=W.RECT(left,max(top,y(min(high,100))),right,min(bottom,y(max(low,-100))))
+    if band.bottom>band.top:
+        brush=g.CreateSolidBrush(TARGET_FILL);u.FillRect(dc,C.byref(band),brush);g.DeleteObject(brush)
+    pen=g.CreatePen(0,1,0xE8E8E8);old_pen=g.SelectObject(dc,pen)
+    for v in ticks:
+        line(left,y(v),right,y(v));text(f'{v:+.2f}',(0,y(v)-10,left-10,y(v)+10),right=True)
+    for i in range(5):
+        at=duration*i/4;x=left+round((right-left)*i/4)
+        line(x,top,x,bottom)
+        label=f'{at-duration:.1f} s' if i<4 else 'Latest'
+        text(label,(x-40 if i else x,bottom+7,min(width,x+45),height),right=i==4)
+    g.SelectObject(dc,old_pen);g.DeleteObject(pen)
+    for v in (-100,100):
+        if low<=v<=high:
+            pen=g.CreatePen(0,1,TARGET_COLOR);old_pen=g.SelectObject(dc,pen)
+            line(left,y(v),right,y(v));g.SelectObject(dc,old_pen);g.DeleteObject(pen)
+    text('Frequency error · Hz',(12,2,220,24),0x303030)
+    text('Green: within ±100 Hz',(width-220,2,width-12,24),TARGET_COLOR,True)
+    dummy=Target('detail',1)
+    curves(dc,[('transmitters',[dummy])],{('transmitters',1):raw},(left,top,right,bottom),duration,low,high,75,1)
+    curves(dc,[('transmitters',[dummy])],{('transmitters',1):smoothed},(left,top,right,bottom),duration,low,high,255,2)
+    if not values:text('No valid signal in this time range',(left+10,top+15,right,top+45))
     g.SelectObject(dc,old_font)
