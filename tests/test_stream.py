@@ -72,3 +72,19 @@ def test_high_rate_channel_rejects_strong_aliases_without_biasing_cw(rate):
     channel=Channel(rate,offset)
     x=np.concatenate([channel.feed(iq[i:i+262144]) for i in range(0,len(iq),262144)])
     assert estimate(x[100:],48000,0,'cw').offset_hz==pytest.approx(37.25,abs=.1)
+
+
+@pytest.mark.parametrize('span',[1225000,1999999.8])
+def test_shared_high_rate_band_keeps_all_channels_and_rejects_folded_neighbors(span):
+    from open25_cal.dsp import estimate
+    class Device:sample_rate=10000000
+    offsets={i:-span/2+i*span/5 for i in range(6)}
+    bank=Bank(Device(),offsets)
+    assert bank.processing_rate<Device.sample_rate
+    t=np.arange(3000000)/Device.sample_rate
+    target=offsets[0]
+    iq=(np.exp(2j*np.pi*(target+37.25)*t)+5*np.exp(2j*np.pi*(target+bank.processing_rate-100)*t)).astype(np.complex64)
+    pieces=[]
+    for i in range(0,len(iq),65536):pieces.append(bank._channelize(iq[i:i+65536])[0])
+    x=np.concatenate(pieces)
+    assert estimate(x[100:],48000,0,'cw').offset_hz==pytest.approx(37.25,abs=.2)

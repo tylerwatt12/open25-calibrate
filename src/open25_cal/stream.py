@@ -34,18 +34,18 @@ class Resampler:
 
 class Channel:
     """Continuous mixer and staged antialias decimation to 48 kHz."""
-    def __init__(self, rate, offset):
+    def __init__(self, rate, offset, output_rate=48000):
         self.step = float(offset) / rate
         self.phase = 0.0
         self.oscillator = np.exp(-2j * np.pi * self.step * np.arange(4096)).astype(np.complex64)
         self.stages = []
-        while rate / 5 >= 48000:
+        while rate / 5 >= output_rate:
             self.stages.append(Resampler(1, 5, signal.firwin(41, .8 / 5).astype(np.float32)))
             rate /= 5
-        ratio = Fraction(48000 / rate).limit_denominator(10000)
+        ratio = Fraction(output_rate / rate).limit_denominator(10000)
         up, down = ratio.numerator, ratio.denominator
-        if abs(rate * up / down - 48000) > .01:
-            raise ValueError('Cannot channelize this sample rate to 48 kHz')
+        if abs(rate * up / down - output_rate) > .01:
+            raise ValueError('Cannot channelize this sample rate')
         factor = max(up, down)
         taps = signal.firwin(20 * factor + 1, 1 / factor).astype(np.float32) * up if factor > 1 else np.ones(1, np.float32)
         self.stages.append(Resampler(up, down, taps))
@@ -72,7 +72,15 @@ class Bank:
     """
     def __init__(self, device, offsets, clock=time.monotonic):
         self.device, self.clock = device, clock
-        self.channels = {key: Channel(device.sample_rate, offset) for key, offset in offsets.items()}
+        # Decimate the occupied band once before splitting it into channels.
+        # Six narrow channels need not each filter all ten million samples.
+        midpoint=(min(offsets.values())+max(offsets.values()))/2
+        factor=next((n for n in range(5,1,-1)
+                     if all(abs(v-midpoint)<min(.4*device.sample_rate/n,device.sample_rate/n/2-11001)
+                            for v in offsets.values())),1)
+        self.processing_rate=device.sample_rate/factor
+        self.common=Channel(device.sample_rate,midpoint,self.processing_rate) if factor>1 else None
+        self.channels = {key: Channel(self.processing_rate, offset-(midpoint if self.common else 0)) for key, offset in offsets.items()}
         self.buffers = {key: np.empty(0, np.complex64) for key in offsets}
         self.condition = threading.Condition()
         self.done = threading.Event()
@@ -82,13 +90,17 @@ class Bank:
         self.origin = None
         self.thread = threading.Thread(target=self._read, name='SDR channels', daemon=True)
 
+    def _channelize(self, block):
+        if self.common is not None:block=self.common.feed(block)
+        return {key:channel.feed(block) for key,channel in self.channels.items()}
+
     def _read(self):
         try:
             while not self.done.is_set():
                 block = self.device.read()
                 if self.origin is None:
                     self.origin = self.clock() - len(block) / self.device.sample_rate
-                output = {key: channel.feed(block) for key, channel in self.channels.items()}
+                output = self._channelize(block)
                 with self.condition:
                     for key, data in output.items():
                         self.buffers[key] = np.concatenate((self.buffers[key], data))[-48000:]

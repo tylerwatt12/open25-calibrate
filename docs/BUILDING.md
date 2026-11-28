@@ -5,7 +5,7 @@ For normal use, see the [README](../README.md).
 
 ## Validation
 
-Version 0.9.0 passed 176 tests and 63 measurement subtests on Windows 11 x64.
+Version 0.9.0 passed 178 tests and 63 measurement subtests on Windows 11 x64.
 Live reception was checked with an Airspy and P25 modem transmitters. Generic
 and Blog RTL-SDR support has automated checks; physical RTL-SDR and XTS-specific
 alignment have not been bench-qualified in this project.
@@ -87,7 +87,8 @@ precision. Follow the radio’s own alignment procedure and retest after changes
 ### Continuous drift acquisition
 
 Hi-res hold retains one receive stream and a fixed tuner center. A separate
-reader mixes each in-band signal, applies stateful antialias FIR decimation,
+reader first filters/decimates the occupied band once when it fits a narrower
+processing bandwidth, then mixes each in-band signal and applies stateful FIR decimation,
 and retains one second of 48 kHz IQ per channel. Mixer phase, rational-resampler
 phase and FIR state continue across native callback boundaries. Processing
 uses the latest window instead of accumulating obsolete analysis work. A native
