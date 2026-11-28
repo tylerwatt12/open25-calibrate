@@ -168,4 +168,3 @@ def run(config, dev, stop, notify, history=None):
         report["finished_at"] = utc()
         publish()
     return report
-
