@@ -1,0 +1,18 @@
+Windows x64 driver bundle
+
+Airspy host v1.0.10, GPL-2.0-or-later:
+https://github.com/airspy/airspyone_host/tree/v1.0.10
+Source: https://github.com/airspy/airspyone_host/archive/refs/tags/v1.0.10.zip
+Official binary archive SHA256: fcf1f0e10a8377a342162d0e7e929c1221b013573f80205544d681e1f9d4a551
+
+RTL-SDR Blog V1.4.0, GPL-2.0-or-later, supports generic RTL2832 and Blog V3/V4:
+https://github.com/rtlsdrblog/rtl-sdr-blog/tree/V1.4.0
+Source: https://github.com/rtlsdrblog/rtl-sdr-blog/archive/refs/tags/V1.4.0.zip
+Official binary archive SHA256: 7ef33f1304647f65e5e0fde43637a73d54f076e91e651a3cecc4f55a17fd9815
+
+The official archives also supply libusb (LGPL-2.1-or-later), pthreads-win32
+(LGPL-2.1-or-later) and Microsoft Visual C++ runtime dependency msvcr100.dll.
+libusb source: https://github.com/libusb/libusb
+pthreads-win32 source: https://sourceware.org/pthreads-win32/
+Use the exact upstream release sources and their license notices for redistribution.
+No driver installers, firmware programmers or EEPROM utilities are included.

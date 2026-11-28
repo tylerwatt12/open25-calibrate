@@ -1,0 +1,113 @@
+# Open25 Calibrate
+
+**Check your radio’s transmit frequency with an SDR and a Windows PC.**
+
+Open25 Calibrate helps with frequency alignment for P25-capable radios and
+transmitters. It shows how far your signal is above
+or below the intended frequency. You make the adjustment using your radio’s
+own calibration controls or tuning software.
+
+## What you need
+
+- A 64-bit Windows PC. Tested on Windows 11.
+- An **Airspy One, R2 or Mini**, a **generic RTL-SDR**, or an **RTL-SDR Blog V3/V4**,
+  with its Windows driver installed. Airspy HF+ is not supported.
+- At least **two active P25 control channels** with known, reliable frequencies
+  that you can receive clearly. Three or more are helpful.
+- Your radio’s programmed transmit frequency.
+
+Use an over-the-air pickup or a properly attenuated test connection.
+**Do not connect a transmitter directly to the SDR input.**
+
+## Download and open
+
+1. Open [Releases](https://github.com/tylerwatt12/open25-calibrate/releases/latest).
+2. Under **Assets**, download **Open25SDRCalibrate-windows-x64.zip**.
+3. Right-click the ZIP and choose **Extract All**.
+4. Open the extracted folder and double-click **Open25SDRCalibrate.exe**.
+
+Keep the extracted folder together, including `_internal`. No Python installation
+or command prompt is needed. Close other programs using the same SDR.
+
+## Set up your frequencies
+
+1. Select your **Receiver**. Click **Refresh** if you just plugged it in.
+2. Leave **Start PPM** at `0` for your first run.
+3. Under **Reference controls**, enter each known control-channel frequency and
+   click **Add MHz**.
+4. Under **Transmitters**, add your radio’s transmit frequency.
+5. Choose **File → Save**, then click **Start**.
+
+Enter MHz values such as `771.83125`, without units or names. Use your own local
+reference frequencies. To delete a frequency, select its row and click **Remove**.
+Stop reception before editing frequencies or receiver settings.
+
+Both tables run together. The app keeps checking the references while measuring
+your radio.
+
+## Check and adjust your radio
+
+1. Allow about a minute or two for **✓ SDR stable**. If it still says
+   **SDR settling**, leave it running while it checks for steady readings.
+2. Transmit in **P25 mode**, or use an unmodulated test carrier.
+3. Watch **Average** in the transmitter table, with the units set to **Hz**.
+4. Make a small adjustment using your radio’s alignment controls, then transmit
+   again and allow the average to respond.
+
+**Example:** `+150 Hz` means your radio is transmitting 150 Hz too high: bring
+its frequency down. A negative reading means it is too low.
+
+The arrows show which way the **transmitted frequency** needs to move. Your
+radio’s tuning controls may use different units or signs; follow its alignment procedure.
+
+A green **✓** under **Adjust** means the reading is within the app’s **±100 Hz**
+target and the SDR is stable. Follow your radio’s own alignment requirements.
+
+For a handheld, hold or repeat your transmission for several seconds. The SDR
+visits frequencies in a loop and can miss a short transmission. The blue **▶**
+shows where it is listening.
+
+## Read the screen
+
+| Item | Meaning |
+| --- | --- |
+| **Last** | Latest valid reading. |
+| **Average** | Average of valid readings from the last 90 seconds. |
+| **Sync BER** | Errors in detected P25 sync bits; a quality clue, not a full BER test. |
+| **✓** under **Use** | Reference included in the SDR correction. |
+| **◇** | Reference excluded because it disagrees with the others. |
+| **↑ / ↓** | Raise / lower the transmitted frequency. Hover for details. |
+| Gray **○** | SDR still settling; transmitter range is not confirmed. |
+| **—** | No valid latest capture. Older readings are gray and may show their age. |
+
+**PPM** means parts per million, another way to express frequency error. Leave
+references in PPM and transmitters in Hz if you prefer.
+
+**SDR stable** means recent correction readings repeat within the app’s 25 Hz
+limit, expressed at the highest transmitter frequency. Accuracy still depends
+on your reference signals.
+
+## Save your setup and view drift
+
+**File → Save** stores your frequencies, gain and starting PPM in
+`calibration.conf`. The default file loads next time. Use **Save as** and **Open**
+for separate setups.
+
+The bottom charts show drift during this session. **Clear** clears the charts;
+**View → Drift history** hides or shows them. History stays in memory and is
+lost when you close the app.
+
+## If something is not working
+
+- **No SDR listed:** close other SDR programs, check its Windows driver, then click **Refresh**.
+- **No transmitter reading:** check the frequency and gain, then transmit again.
+- **Always settling:** check that at least two references are active P25 controls and receiving clearly.
+
+The app automatically corrects its measurements from the reference channels.
+It does not reprogram the SDR or your radio. Two transmitter traces moving
+together can reflect the shared SDR or correction, rather than both radios drifting.
+
+## More information
+
+[Building and measurement details](docs/BUILDING.md) ·
+[Third-party notices](tools/native-NOTICE.txt)

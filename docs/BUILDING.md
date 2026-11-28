@@ -1,0 +1,87 @@
+# Building and measurement details
+
+This page is for developers and readers who want the measurement details.
+For normal use, see the [README](../README.md).
+
+## Validation
+
+Version 0.5.0 passed 114 tests and 63 measurement subtests on Windows 11 x64.
+Live reception was checked with an Airspy and P25 modem transmitters. Generic
+and Blog RTL-SDR support has automated checks; physical RTL-SDR and XTS-specific
+alignment have not been bench-qualified in this project.
+
+The transmitter path accepts P25 signals and unmodulated carriers. General
+analog-FM voice and other digital modes are not qualified alignment inputs.
+The program does not communicate with RadioFoundry, Motorola tuning software,
+FNE or the radio itself. It measures RF received by the SDR.
+
+## Measurement details
+
+- Reference columns show the SDR correction; positive raises the frequency axis.
+- Transmitter columns show corrected error; positive means TX is high.
+- **Last** is the latest valid capture; **Average** covers the last 90 seconds.
+  Each table has a PPM/Hz selector. Reference units default to PPM, TX to Hz.
+- **✓** means a used reference, or TX within **±100 Hz** with a stable SDR.
+  **◇** marks an excluded reference. **↑/↓** show which way to change the
+  RF frequency change to make using the radio’s alignment controls. Hover for the amount.
+- Gray **○** means the SDR is still settling; TX range is not yet confirmed.
+  **—** means no valid latest capture; held readings are gray with their age.
+  Returning to reference checks does not erase the latest TX result.
+- The blue **▶** marks frequencies being sampled. **Use/Adjust** tooltips explain
+  each row; **Help → Symbols** provides a short legend. Receiver errors remain
+  visible in the SDR status; hover for the error text.
+- **View → Drift history** hides/shows the chart without clearing its data.
+  File actions are in **File** (Ctrl+O, Ctrl+S, Ctrl+Shift+S); the title marks
+  unsaved settings with `*`. Display-unit changes do not change calibration.
+- SDR stability checks **25 Hz** peak-to-peak repeatability at the highest TX
+  frequency, at least three sweeps spanning 45 seconds, and at least two controls.
+  It is a continuing indicator, never a separate step or automatic stop.
+- **Sync BER** is the bit-error percentage in detected 48-bit P25 sync words,
+  weighted by the number of compared bits over 90 seconds. It excludes missed
+  syncs and unknown payload bits, so it is not full-link/payload BER and can be
+  optimistic on poor signals. Signals without detected P25 sync show `—`.
+
+SDR correction is the outlier-filtered mean of the latest valid control readings,
+with one vote per control. The displayed 90-second averages do not drive it.
+Correction updates automatically after each reference sweep. It is applied
+numerically to tuning and measurements:
+
+`corrected_hz = raw_axis_hz * (1 + ppm / 1_000_000)`
+
+All TX readings share this correction. Correlated TX movement can therefore come
+from the SDR or reference-correction noise; it does not prove the transmitters
+are drifting together.
+
+The app does not program the SDR oscillator, EEPROM or live driver PPM. RTL-SDR
+starts with driver correction zero to avoid applying correction twice. Settings
+are saved only by Save; a measured PPM never silently replaces Start PPM.
+Agreement between towers establishes repeatability, not independently verified
+absolute accuracy. Radio adjustment steps may be coarser than the displayed
+precision. Follow the radio’s own alignment procedure and retest after changes.
+
+## Build and checks
+
+Use 64-bit Windows Python 3.13:
+
+```powershell
+python -m pip install -e . pytest pyinstaller
+python -m pytest -q
+.\tools\build-windows.ps1
+```
+
+The build fetches pinned official DLL archives, verifies SHA256, and creates
+`dist\Open25SDRCalibrate-windows-x64.zip`. The EXE uses the Windows GUI subsystem;
+no console is launched. The GUI uses User32, GDI and Comctl32 directly through
+Python ctypes, retaining the existing NumPy/SciPy estimators. No Qt/Tk/Electron.
+Only Windows is supported and CI builds/tests Windows only. Pure measurement
+unit tests can also be exercised by developers without a Windows UI.
+
+RTL-SDR uses the Blog driver for generic and Blog hardware, preserving its
+V4 tuner support. Driver sources, versions and license notices ship under
+`_internal\native\NOTICE.txt` and are pinned in `tools/fetch-native.py`.
+
+Primary references: [Win32 ListView](https://learn.microsoft.com/en-us/windows/win32/controls/list-view-controls-overview),
+[Airspy API](https://github.com/airspy/airspyone_host/blob/master/libairspy/src/airspy.h),
+[RTL-SDR Blog API](https://github.com/rtlsdrblog/rtl-sdr-blog/blob/master/include/rtl-sdr.h),
+and TIA-102.BAAA-B §§7.3/Table15 and8.2/Table20 for the existing P25 sync mapping.
+This utility does not claim a complete transceiver conformance test.

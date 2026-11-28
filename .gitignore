@@ -1,0 +1,15 @@
+.venv/
+.venv39/
+profiles/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+*.log
+captures/
+reports/
+.native/
+qualification/
+
+native/
