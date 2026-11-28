@@ -161,7 +161,7 @@ def run(config, dev, stop, notify, history=None, control=None, detail=None):
         listening = 'Hi-res hold'
         publish()
         previous = 0
-        last_statistics = -math.inf
+        last_statistics_position = -48000
         frames = []
         tracking = {}
         probes = {}
@@ -175,7 +175,7 @@ def run(config, dev, stop, notify, history=None, control=None, detail=None):
                         if snapshot is None: break
                         previous, stamp, channels, position = snapshot
                         captured = stamp - began
-                        count_statistics = captured - last_statistics >= 1.0
+                        count_statistics = position - last_statistics_position >= 48000
                         for group, target in entries:
                             key = group, target.hz
                             hint = None
@@ -223,7 +223,7 @@ def run(config, dev, stop, notify, history=None, control=None, detail=None):
                                 estimates.append({'elapsed_seconds': captured, 'ppm': None})
                                 for row in live: row['used_for_correction'] = False
                             estimates[:] = [p for p in estimates if p['elapsed_seconds'] >= captured - 90]
-                            last_statistics = captured
+                            last_statistics_position = position
                         frames.append(stamp); frames[:] = frames[-30:]
                         rate = (len(frames) - 1) / (frames[-1] - frames[0]) if len(frames) > 1 else 0.0
                         if detail is not None:
