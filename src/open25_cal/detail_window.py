@@ -55,6 +55,7 @@ class DetailWindow:
     def update(self):
         n=self.n
         self.current=self.app.detail.snapshot()
+        if not self.current[0].get('active') or self.current[0]['center_hz']!=self.app.hold_control.get()[1]:self.current=({}, {})
         n.u.InvalidateRect(self.controls[56],None,False)
 
     def canvas_proc(self,hwnd,message,wparam,lparam):

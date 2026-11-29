@@ -338,6 +338,7 @@ def test_hold_controls_keep_one_live_chart_and_close_resumes_scanning(app):
         u.SendMessageW(window.controls[51],0x14E,1,0)
         u.SendMessageW(window.hwnd,0x111,51|(1<<16),0)
         assert app.hold_control.get()==(True,window.windows[1][0]) and not app.dirty
+        window.update();assert not window.current[1], 'Previous-band data remained visible while switching'
         u.MoveWindow(window.hwnd,0,0,820,500,True);window.layout()
         u.GetWindowRect.argtypes=[W.HWND,C.POINTER(W.RECT)]
         end=0
