@@ -5,7 +5,7 @@ For normal use, see the [README](../README.md).
 
 ## Validation
 
-Version 0.9.2 passed 185 tests and 63 measurement subtests on Windows 11 x64.
+Version 0.10.0 passed 187 tests and 63 measurement subtests on Windows 11 x64.
 Live reception was checked with an Airspy and P25 modem transmitters. Generic
 and Blog RTL-SDR support has automated checks; physical RTL-SDR and XTS-specific
 alignment have not been bench-qualified in this project.
@@ -89,7 +89,12 @@ precision. Follow the radio’s own alignment procedure and retest after changes
 Hi-res hold atomically latches the actual tuner center when clicked. A pending
 hold prevents the next scan retune, including a request arriving between a UI
 notification and the next capture. Table selection has no effect on tuning.
-The held center is never retuned when entering continuous reception. A separate
+Entering hold keeps that exact center. The detail window's frequency dropdown
+can then request another fitting reference/TX group through the same hold state.
+The old stream stops before that explicit retune; stale requests cannot retune
+after a newer selection or Resume scanning. Each switch resets detailed history
+and readiness. Closing the detail window releases hold; no closed-chart hold
+or frozen-view state remains. A separate
 reader first filters/decimates the occupied band once when it fits a narrower
 processing bandwidth, then mixes each in-band signal and applies stateful FIR decimation,
 and retains one second of 48 kHz IQ per channel. Mixer phase, rational-resampler
@@ -124,8 +129,7 @@ Python per-point mapping/bucketing and ctypes object creation. Every bounded
 history point and gap remains in the native trace. Unchanged control text and
 list sizes no longer trigger redraws or layout. During hold, the session overview
 refreshes at most twice/s; detailed plotting and measurement retain their fast
-cadence. Native child/sibling clipping avoids background overpainting.
-Freezing the chart holds a UI snapshot while acquisition continues. Both the
+cadence. Native parent clipping avoids background overpainting. Both the
 detail history (9,000 points/channel) and IQ buffers are bounded in RAM.
 
 Use 64-bit Windows Python 3.13:

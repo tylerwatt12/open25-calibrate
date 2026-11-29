@@ -239,5 +239,51 @@ def test_hold_tunes_once_shares_continuous_windows_and_excludes_stale_references
         assert all(not row.get('used_for_correction') for r in held for row in r['references'])
         assert all(r['ppm']==pytest.approx(.05,abs=1e-8) for r in held)
     snapshot=detail.snapshot()
-    assert not snapshot[1]['active'] and snapshot[2]['transmitters',c.carriers[0].hz][-1][1] is None
+    assert not snapshot[0]['active'] and snapshot[1]['transmitters',c.carriers[0].hz][-1][1] is None
     assert not control.get()[0] and reports[-1]['listening']=='Stopped'
+
+
+def test_window_choices_preserve_actual_center_and_cover_refs_and_transmitters():
+    targets=[Target.from_entry(f) for f in ('771.8','772','433.1','433.2','433.2','852.4')]
+    choices=engine.capture_windows(targets,2500000,.2,772100123)
+    assert choices[0]==(772100123,(771800000,772000000))
+    assert len(choices)==3
+    assert {f for _,frequencies in choices for f in frequencies}=={t.hz for t in targets}
+    for center,frequencies in choices:
+        assert all(abs(f/scale(.2)-center)<1000000 for f in frequencies)
+
+
+def test_window_switches_stay_held_without_intermediate_scan_retunes(monkeypatch):
+    from open25_cal.detail import Control,Detail
+    from open25_cal import stream
+    c=Config(references=[Target.from_entry(f) for f in ('771.8','772')],
+             carriers=[Target.from_entry(f) for f in ('433.1','433.2')])
+    control=Control();detail=Detail();stop=threading.Event();tunes=[];held=[];now=[0.];opened=[]
+    monkeypatch.setattr(engine.time,'monotonic',lambda:now[0])
+    class D(Device):
+        sample_rate=2500000
+        def tune(self,hz):super().tune(hz);tunes.append(hz)
+        def read(self):now[0]+=.5;return np.zeros(1250000,np.complex64)
+    class B:
+        def __init__(self,dev,offsets):self.offsets=offsets;self.frame=0;opened.append(tuple(offsets))
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def latest(self,previous,stop):
+            self.frame+=1;now[0]+=.11
+            if self.frame==3:
+                if len(opened)==1:control.request(433300000)
+                elif len(opened)==2:control.request(772100000)
+                else:control.release()
+            return self.frame,now[0],{key:np.ones(48000,np.complex64) for key in self.offsets},self.frame*5280
+    monkeypatch.setattr(stream,'Bank',B)
+    monkeypatch.setattr(engine,'measurement',lambda iq,rate,center,target,ppm,**kwargs:
+        {'known_hz':target.hz,'raw_hz':target.hz,'accepted':True,'error_hz':0,'details':{}})
+    def notify(r):
+        if not opened and r['listening']=='References' and control.tuned_center() is not None:control.request()
+        if r.get('hold'):held.append(r['hold']['center_hz'])
+        if opened and r['listening']=='Resuming scan':stop.set()
+    engine.run(c,D(),stop,notify,control=control,detail=detail)
+    assert len(opened)==3 and all(key[0]=='transmitters' for key in opened[1])
+    assert tunes==[tunes[0],433300000,772100000]
+    assert set(held)==set(tunes) and not control.get()[0]
+    assert not detail.snapshot()[0]['active']

@@ -312,53 +312,49 @@ def test_hover_tool_registration_and_error_visibility(app):
     assert app.text(17)=='Receiver error' and app.tip_text(app.controls[17])=='Receiver unplugged'
 
 
-def test_hold_button_ignores_selected_frequency_and_latches_actual_tuner(app,monkeypatch):
-    from open25_cal.win32 import u,ITEM
-    app.config.add('carriers','433.1');app.render_lists()
+def test_hold_controls_keep_one_live_chart_and_close_resumes_scanning(app):
+    from open25_cal.win32 import u,ITEM,W
+    app.config.add('references','771.8');app.config.add('references','772')
+    app.config.add('carriers','433.1');app.config.add('carriers','433.2');app.render_lists()
     item=ITEM();item.state=2;item.state_mask=2
     u.SendMessageW(app.controls[34],0x102B,0,C.addressof(item))
     class Device:
         def tune(self,center):pass
-    app.hold_control.tune(Device(),772100000)
-    opened=[];monkeypatch.setattr(app,'open_detail',lambda:opened.append(True))
-    app.worker=object()
+    class Worker:
+        def is_alive(self):return True
+    app.report={'sample_rate':2500000,'ppm':0}
+    app.hold_control.tune(Device(),772100000);app.worker=Worker()
     try:
-        app.command(43)
+        app.command(43);window=app.detail_window
         assert app.hold_control.get()==(True,772100000)
-        assert app.text(43)=='Resume scanning' and opened and not app.dirty
+        assert app.text(43)=='Resume scanning' and not app.dirty
+        assert 44 not in app.controls and set(window.controls)=={51,52,53,56}
+        assert window.windows[0][0]==772100000 and len(window.windows)==2
+        ref=('references',771800000);tx=('transmitters',433100000)
+        app.detail.begin(772100000,2500000,[ref,tx])
+        app.detail.add(ref,1,10);app.detail.add(tx,1,40);window.update()
+        app.detail.add(ref,2,12);app.detail.add(tx,2,42);window.update()
+        assert window.current[1][ref][-1]==(2,12) and window.current[1][tx][-1]==(2,42)
+        u.SendMessageW(window.controls[51],0x14E,1,0)
+        u.SendMessageW(window.hwnd,0x111,51|(1<<16),0)
+        assert app.hold_control.get()==(True,window.windows[1][0]) and not app.dirty
+        u.MoveWindow(window.hwnd,0,0,820,500,True);window.layout()
+        u.GetWindowRect.argtypes=[W.HWND,C.POINTER(W.RECT)]
+        end=0
+        for key in (51,52,53):
+            rect=W.RECT();u.GetWindowRect(window.controls[key],C.byref(rect))
+            assert rect.left>=end;end=rect.right
+        graph=W.RECT();u.GetWindowRect(window.controls[56],C.byref(graph))
+        assert graph.bottom-graph.top>350
+        u.SendMessageW(window.hwnd,0x10,0,0)
+        app.tick()
+        assert app.detail_window is None and not app.hold_control.get()[0]
+        assert app.text(43)=='Hi-res hold'
+        app.command(43);assert app.detail_window is not None
         app.command(43)
-        assert not app.hold_control.get()[0] and app.text(43)=='Hi-res hold'
-    finally:app.worker=None
-
-
-def test_detail_chart_freezes_all_signals_together_without_changing_acquisition(app):
-    from open25_cal.win32 import u,W
-    ref=('references',433100000);tx=('transmitters',433200000)
-    app.config.add('references','433.1');app.config.add('carriers','433.2')
-    app.detail.begin(433300000,2500000,[ref,tx],'Correction held')
-    for i in range(100):
-        app.detail.add(ref,i/10,10+i/100);app.detail.add(tx,i/10,40+i/100)
-    app.command(1008);window=app.detail_window;before=window.current
-    assert set(window.current[2])=={ref,tx}
-    assert all(key not in window.controls for key in (51,57,58,59,60))
-    u.SendMessageW(window.hwnd,0x111,54,0)
-    app.detail.add(ref,10,12);app.detail.add(tx,10,42);window.update()
-    assert window.current==before and app.detail.snapshot()[2][tx][-1]==(10,42)
-    u.SendMessageW(window.controls[52],0x14E,0,0)
-    u.SendMessageW(window.hwnd,0x111,52|(1<<16),0)
-    assert window.selected(52)==0
-    u.SendMessageW(window.hwnd,0x111,54,0)
-    assert window.current[2][ref][-1]==(10,12) and window.current[2][tx][-1]==(10,42)
-    u.MoveWindow(window.hwnd,0,0,820,500,True);window.layout()
-    u.GetWindowRect.argtypes=[W.HWND,C.POINTER(W.RECT)]
-    end=0
-    for key in (52,53,54,55):
-        rect=W.RECT();u.GetWindowRect(window.controls[key],C.byref(rect))
-        assert rect.left>=end;end=rect.right
-    graph=W.RECT();u.GetWindowRect(window.controls[56],C.byref(graph))
-    assert graph.bottom-graph.top>350
-    u.SendMessageW(window.hwnd,0x10,0,0)
-    assert app.detail_window is None
+        assert app.detail_window is None and not app.hold_control.get()[0]
+    finally:
+        app.worker=None
 
 
 def test_detail_renderer_draws_every_reference_and_transmitter_in_table_colors(drawing_surface,monkeypatch):

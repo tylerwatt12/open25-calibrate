@@ -12,18 +12,20 @@ class Control:
         self.requested = False
         self.revision = 0
 
-    def request(self):
+    def request(self, center=None):
         with self.lock:
             if self.current_center is None:return False
-            self.center, self.requested = self.current_center, True
+            self.center, self.requested = self.current_center if center is None else center, True
             self.revision += 1
             return True
 
-    def tune(self, device, center):
-        """Serialize tuning with Hold so a pending request cannot hop bands."""
+    def tune(self, device, center, revision=None):
+        """Serialize scan tuning and explicit held-window changes with requests."""
         with self.lock:
-            if self.requested:return False
-            device.tune(center)
+            if self.requested:
+                if revision != self.revision:return False
+            elif revision is not None:return False
+            if revision is None or center != self.current_center:device.tune(center)
             self.current_center = center
             return True
 
@@ -57,16 +59,12 @@ class Control:
 class Detail:
     def __init__(self):
         self.lock = threading.Lock()
-        self.generation = 0
         self.meta = {'active': False}
         self.series = {}
 
-    def begin(self, center, rate, keys, correction):
+    def begin(self, center, rate, keys):
         with self.lock:
-            self.generation += 1
-            self.meta = {'active': True, 'center_hz': center, 'sample_rate': rate,
-                         'correction_status': correction, 'updates_per_second': 0.0,
-                         'window_seconds': 1.0}
+            self.meta = {'active': True, 'center_hz': center, 'sample_rate': rate}
             self.series = {key: deque(maxlen=9000) for key in keys}
 
     def update(self, **values):
@@ -84,7 +82,7 @@ class Detail:
 
     def snapshot(self):
         with self.lock:
-            return self.generation, dict(self.meta), {key:tuple(points) for key,points in self.series.items()}
+            return dict(self.meta), {key:tuple(points) for key,points in self.series.items()}
 
 
 def average(points, seconds=.5):

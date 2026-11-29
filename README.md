@@ -125,15 +125,16 @@ stays in memory and is lost when you close the app.
    same colors as their table swatches. Unavailable signals leave gaps.
 3. View the last **10 seconds**, **60 seconds** or **5 minutes**. **Fine Hz scale**
    reveals small movements; **Include ±100 Hz** shows the target boundaries.
-4. **Freeze chart** holds the whole display while measurements continue.
-   **Live view** catches up. **Resume scanning** returns to all your frequencies.
+4. Use the frequency-window dropdown to move to another reference or transmitter
+   band while staying in hold. Switching windows starts a fresh detailed trace.
+5. Click **Resume scanning** in the main window, or close the detailed chart,
+   to return to scanning all your frequencies.
 
 To hold the transmitter band, click while the blue **▶** markers are in the
 transmitter table. Only frequencies inside the current SDR window can be
-measured together; distant bands still require returning to scanning.
+measured together. Use the dropdown to move between distant bands.
 
 The thin traces show individual readings; bold traces show a **0.5-second average**.
-Reopen the chart with **View → Hi-res drift detail**.
 
 Hold aims for up to **10 updates per second**. Each
 reading uses a **one-second measurement window**, overlapping the previous one.
@@ -149,7 +150,8 @@ app does not show a confirmed green adjustment cue in that state. Reference
 checks resume when you return to scanning.
 
 Detailed history stays in memory, retaining up to 9,000 windows per signal.
-Starting another hold clears the detail view; the main session chart continues.
+Starting another hold or changing windows clears the detail view; the main
+session chart continues.
 
 ![Hi-res hold detail window showing all in-band reference and transmitter traces on a shared fine Hz scale](docs/images/hi-res-drift.png)
 

@@ -60,6 +60,16 @@ def capture_center(group, rate, ppm):
 
 
 
+def capture_windows(targets, rate, ppm, current):
+    """Keep the actual current window first; deduplicate by signals in band."""
+    half = min(.4 * rate, rate / 2 - 11001)
+    windows = {}
+    for center in [current] + [capture_center(g, rate, ppm) for g in capture_groups(targets, rate, ppm)]:
+        frequencies = tuple(sorted({t.hz for t in targets if abs(t.hz / scale(ppm) - center) < half}))
+        if frequencies: windows.setdefault(frequencies, center)
+    return [(center, frequencies) for frequencies, center in windows.items()]
+
+
 def run(config, dev, stop, notify, history=None, control=None, detail=None):
     refs, carriers = config.references, config.carriers
     ppm, correction = config.ppm, None
@@ -117,23 +127,26 @@ def run(config, dev, stop, notify, history=None, control=None, detail=None):
         return not stop.is_set()
 
     def hold_if_requested():
+        while control is not None and control.get()[0] and running():
+            hold_window()
+
+    def hold_window():
         nonlocal held, ppm, correction, usable, sampling, listening
-        if control is None or not control.get()[0] or not running():
-            return
         from .stream import Bank
         requested, center, revision = control.state()
-        if not requested:return
+        if not requested or not running():return
         half = min(.4 * dev.sample_rate, dev.sample_rate / 2 - 11001)
         entries = [(group, target) for group, rows in [('references', refs), ('transmitters', carriers)]
                    for target in rows if abs(target.hz / scale(ppm) - center) < half]
         if not entries:
             control.finish(revision)
             return
+        if not control.tune(dev, center, revision):return
         offsets = {(group, target.hz): target.hz / scale(ppm) - center for group, target in entries}
         status = 'Correction held' if correction else 'Uncalibrated · Start PPM'
         held = {'center_hz': center, 'sample_rate': dev.sample_rate, 'correction_status': status}
         if detail is not None:
-            detail.begin(center, dev.sample_rate, offsets, status)
+            detail.begin(center, dev.sample_rate, offsets)
         # Out-of-band rows cannot remain eligible for live correction or show
         # an old green TX cue while this band is held.
         for group, rows in [('references', reference_rows), ('transmitters', tx_rows)]:
@@ -147,7 +160,6 @@ def run(config, dev, stop, notify, history=None, control=None, detail=None):
         publish()
         previous = 0
         last_statistics_position = -48000
-        frames = []
         tracking = {}
         probes = {}
         try:
@@ -208,10 +220,6 @@ def run(config, dev, stop, notify, history=None, control=None, detail=None):
                                 for row in live: row['used_for_correction'] = False
                             estimates[:] = [p for p in estimates if p['elapsed_seconds'] >= captured - 90]
                             last_statistics_position = position
-                        frames.append(stamp); frames[:] = frames[-30:]
-                        rate = (len(frames) - 1) / (frames[-1] - frames[0]) if len(frames) > 1 else 0.0
-                        if detail is not None:
-                            detail.update(correction_status=held['correction_status'], updates_per_second=rate)
                         publish()
         finally:
             if detail is not None:
@@ -224,7 +232,7 @@ def run(config, dev, stop, notify, history=None, control=None, detail=None):
                     if history is not None: history.add(group, hz, time.monotonic(), None)
             control.finish(revision); held = None
             estimates.clear(); usable = 0; sampling = []
-            listening = 'Resuming scan' if running() else 'Stopped'
+            listening = 'Hi-res hold' if control.get()[0] else 'Resuming scan' if running() else 'Stopped'
             publish()
 
     publish()
