@@ -187,7 +187,7 @@ class App:
         self.font=g.CreateFontW(-16,0,0,0,400,0,0,0,1,0,0,0,0,'Segoe UI')
         def control(key,cls,text='',style=0,parent=None,exstyle=0):
             if cls=='STATIC':style|=0x100 # receive mouse events for native hover tips
-            h=u.CreateWindowExW(exstyle,cls,text,0x54000000|style,0,0,1,1,
+            h=u.CreateWindowExW(exstyle,cls,text,0x50000000|style,0,0,1,1,
                                 self.hwnd if parent is None else parent,C.c_void_p(key),self.instance,None)
             if not h: raise C.WinError(C.get_last_error())
             self.controls[key]=h;u.SendMessageW(h,0x30,self.font,1)
@@ -559,7 +559,7 @@ class App:
     def command(self,key):
         if key in (1001,1002,1003) and self.worker is not None:return
         if key==1004:u.SendMessageW(self.hwnd,0x10,0,0)
-        elif key==1005:u.MessageBoxW(self.hwnd,'Open25 SDR Calibrate 0.9.2\nNative Windows SDR calibration.','About Open25 SDR Calibrate',0x40)
+        elif key==1005:u.MessageBoxW(self.hwnd,'Open25 SDR Calibrate 0.9.3\nNative Windows SDR calibration.','About Open25 SDR Calibrate',0x40)
         elif key==1006:
             self.show_history=not self.show_history
             u.CheckMenuItem(self.menu,1006,8 if self.show_history else 0);self.layout()

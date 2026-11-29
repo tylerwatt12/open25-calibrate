@@ -21,7 +21,7 @@ class DetailWindow:
         self.hwnd = n.u.CreateWindowExW(0, name, 'Hi-res drift detail — Open25 Calibrate',
                                       0x02CF0000, 140, 100, 1000, 650, app.hwnd, None, app.instance, None)
         def control(key, cls, text='', style=0):
-            h=n.u.CreateWindowExW(0,cls,text,0x54000000|style,0,0,1,1,self.hwnd,C.c_void_p(key),app.instance,None)
+            h=n.u.CreateWindowExW(0,cls,text,0x50000000|style,0,0,1,1,self.hwnd,C.c_void_p(key),app.instance,None)
             if not h: raise C.WinError(C.get_last_error())
             self.controls[key]=h;n.u.SendMessageW(h,0x30,app.font,1)
         control(52,'COMBOBOX','',0x00210003)
