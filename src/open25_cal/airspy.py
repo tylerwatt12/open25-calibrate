@@ -30,7 +30,7 @@ class _Transfer(C.Structure):
 
 # airspy.h uses __cdecl on Windows, including for this callback.
 _Callback = C.CFUNCTYPE(C.c_int, C.POINTER(_Transfer))
-_QUEUE_BLOCKS = 16
+_QUEUE_BLOCKS = 64
 
 
 def _load(library: str | None):

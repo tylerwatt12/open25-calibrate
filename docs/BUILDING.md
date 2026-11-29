@@ -5,7 +5,7 @@ For normal use, see the [README](../README.md).
 
 ## Validation
 
-Version 0.9.1 passed 180 tests and 63 measurement subtests on Windows 11 x64.
+Version 0.9.2 passed 185 tests and 63 measurement subtests on Windows 11 x64.
 Live reception was checked with an Airspy and P25 modem transmitters. Generic
 and Blog RTL-SDR support has automated checks; physical RTL-SDR and XTS-specific
 alignment have not been bench-qualified in this project.
@@ -96,6 +96,10 @@ and retains one second of 48 kHz IQ per channel. Mixer phase, rational-resampler
 phase and FIR state continue across native callback boundaries. Processing
 uses the latest window instead of accumulating obsolete analysis work. A native
 sample drop or queue overflow invalidates the stream and stops measurement.
+Normal captures and hold share one complete-callback reader. Hold batches about
+one refresh interval (about 100 ms) of IQ per filtering call. Airspy uses the same bounded native queue with
+64 callback slots (about 0.42 s at 10 MSPS for the tested 65,536-sample blocks).
+There are no additional acquisition queues or worker layers.
 
 The estimator requests at most ten updates per second. P25 tracking reuses the
 previous timing phase/filter branch, adjusted for the exact channel sample
@@ -115,6 +119,12 @@ The detailed plot snapshots every in-band reference and transmitter together,
 using one shared time/Hz scale and the main tables' stable colors and dash styles.
 A 0.5-second display average resets at gaps and never rewrites measured points.
 The single-frequency picker, statistics and status/readout text were removed.
+Chart geometry uses NumPy arrays and contiguous native float buffers instead of
+Python per-point mapping/bucketing and ctypes object creation. Every bounded
+history point and gap remains in the native trace. Unchanged control text and
+list sizes no longer trigger redraws or layout. During hold, the session overview
+refreshes at most twice/s; detailed plotting and measurement retain their fast
+cadence. Native child/sibling clipping avoids background overpainting.
 Freezing the chart holds a UI snapshot while acquisition continues. Both the
 detail history (9,000 points/channel) and IQ buffers are bounded in RAM.
 

@@ -5,6 +5,7 @@ session time span without unbounded memory growth. A gap is never a zero value.
 Each value retains the SDR correction used at capture, for references and TX.
 """
 import math
+import numpy as np
 import threading
 import time
 
@@ -50,29 +51,16 @@ class History:
 
 
 def line_segments(points, bounds, duration, low, high, subpixel=False):
-    """Map to pixels, retaining min/max per horizontal pixel and signal gaps."""
+    """Map bounded history in arrays; native lines retain every peak and gap."""
+    if not len(points):return []
+    data=np.asarray(points,dtype=float)
     left,top,right,bottom=bounds
-    segments=[];segment=[];bucket=[];column=None
-    def flush():
-        if bucket:
-            minimum=min(bucket,key=lambda p:p[2]);maximum=max(bucket,key=lambda p:p[2])
-            chosen=sorted({minimum,maximum},key=lambda p:p[0])
-            segment.extend((x,y) for _,x,y in chosen)
-            bucket.clear()
-    for at,value in points:
-        if value is None:
-            flush()
-            if segment:segments.append(segment);segment=[]
-            column=None;continue
-        raw_x=left+(right-left)*at/max(duration,1)
-        raw_y=bottom-(bottom-top)*(value-low)/(high-low)
-        pixel=left+round((right-left)*at/max(duration,1))
-        x,y=(raw_x,raw_y) if subpixel else (pixel,bottom-round((bottom-top)*(value-low)/(high-low)))
-        if pixel!=column:flush();column=pixel
-        bucket.append((at,x,y))
-    flush()
-    if segment:segments.append(segment)
-    return segments
+    x=left+(right-left)*data[:,0]/max(duration,1)
+    scaled=(bottom-top)*(data[:,1]-low)/(high-low)
+    y=bottom-scaled
+    if not subpixel:x=np.rint(x);y=bottom-np.rint(scaled)
+    edges=np.flatnonzero(np.diff(np.r_[False,np.isfinite(y),False])).reshape(-1,2)
+    return [list(zip(x[a:b].tolist(),y[a:b].tolist())) for a,b in edges]
 
 
 def chart_ticks(values, pixels, target=100):

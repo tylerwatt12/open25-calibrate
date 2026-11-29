@@ -3,27 +3,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import math
 import time
-import numpy as np
+from .stream import samples
 from .model import TX_LIMIT_HZ, Target, combine_references, offset_summary, scale, tx_recommendation
 from .stability import assess
 
 def utc():
     return datetime.now(timezone.utc).isoformat()
-
-def samples(device, seconds: float, stop=None) -> np.ndarray:
-    count = math.ceil(seconds * device.sample_rate)
-    pieces = []
-    total = 0
-    while total < count:
-        if stop is not None and stop.is_set():
-            raise InterruptedError
-        block = device.read()
-        pieces.append(block)
-        total += len(block)
-    # Do not discard a suffix from the last callback: every read consists of a
-    # contiguous acquisition window, and the next read starts at the next block.
-    return np.concatenate(pieces)
-
 
 def measurement(iq, rate: float, center: float, target: Target, ppm: float,
                 estimator: str = "auto", current_offset_hz: float | None = None,
@@ -228,9 +213,6 @@ def run(config, dev, stop, notify, history=None, control=None, detail=None):
                         if detail is not None:
                             detail.update(correction_status=held['correction_status'], updates_per_second=rate)
                         publish()
-                        # Acquisition has its own reader; wait here to limit UI/
-                        # estimation cadence without ever throttling the SDR.
-                        stop.wait(max(0.0, .1 - (time.monotonic() - stamp)))
         finally:
             if detail is not None:
                 detail.update(active=False)

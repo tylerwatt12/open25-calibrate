@@ -1,5 +1,6 @@
 import threading
 import time
+import queue
 import numpy as np
 import pytest
 from scipy import signal
@@ -74,13 +75,14 @@ def test_high_rate_channel_rejects_strong_aliases_without_biasing_cw(rate):
     assert estimate(x[100:],48000,0,'cw').offset_hz==pytest.approx(37.25,abs=.1)
 
 
-@pytest.mark.parametrize('span',[1225000,1999999.8])
+@pytest.mark.parametrize('span',[1225000,1999999.8,2000000])
 def test_shared_high_rate_band_keeps_all_channels_and_rejects_folded_neighbors(span):
     from open25_cal.dsp import estimate
     class Device:sample_rate=10000000
     offsets={i:-span/2+i*span/5 for i in range(6)}
     bank=Bank(Device(),offsets)
     assert bank.processing_rate<Device.sample_rate
+    if span==2000000:assert bank.processing_rate==2500000
     t=np.arange(3000000)/Device.sample_rate
     target=offsets[0]
     iq=(np.exp(2j*np.pi*(target+37.25)*t)+5*np.exp(2j*np.pi*(target+bank.processing_rate-100)*t)).astype(np.complex64)
@@ -88,3 +90,19 @@ def test_shared_high_rate_band_keeps_all_channels_and_rejects_folded_neighbors(s
     for i in range(0,len(iq),65536):pieces.append(bank._channelize(iq[i:i+65536])[0])
     x=np.concatenate(pieces)
     assert estimate(x[100:],48000,0,'cw').offset_hz==pytest.approx(37.25,abs=.2)
+
+
+def test_small_callbacks_are_batched_without_changing_the_contiguous_signal():
+    class Device:
+        sample_rate=48000
+        def read(self):
+            time.sleep(.001)
+            return np.ones(480,np.complex64)
+    stop=threading.Event();bank=Bank(Device(),{'signal':0});sizes=[];channelize=bank._channelize
+    def observe(block):sizes.append(len(block));return channelize(block)
+    bank._channelize=observe
+    with bank:
+        snapshot=bank.latest(0,stop);stop.set()
+    assert sizes and all(size==4800 for size in sizes)
+    expected=Bank(Device(),{'signal':0})._channelize(np.ones(snapshot[0],np.complex64))['signal'][-48000:]
+    np.testing.assert_allclose(snapshot[2]['signal'],expected,atol=2e-5)

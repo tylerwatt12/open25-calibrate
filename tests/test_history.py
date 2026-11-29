@@ -28,10 +28,10 @@ def test_missing_transmissions_break_lines_and_never_become_zero():
     assert len(segments)==2 and segments[0]==[(0,90),(25,80)] and segments[1]==[(100,70)]
 
 
-def test_display_bucketing_preserves_spikes():
-    # All samples map to the same screen column; retain the vertical envelope.
+def test_dense_display_preserves_all_peaks():
+    # All samples share one screen column; native drawing keeps every peak.
     lines=line_segments([(0,.2),(.001,.9),(.002,-.5)],(0,0,100,100),100,-1,1)
-    assert len(lines[0])==2 and {y for _,y in lines[0]}=={5,75}
+    assert len(lines[0])==3 and min(y for _,y in lines[0])==5 and max(y for _,y in lines[0])==75
 
 
 def test_worker_and_gui_can_clear_and_snapshot_without_races():

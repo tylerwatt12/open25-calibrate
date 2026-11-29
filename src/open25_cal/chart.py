@@ -1,5 +1,6 @@
 """Antialiased native Hz error plot; the History object owns all samples."""
 import atexit
+import numpy as np
 import ctypes as C
 from ctypes import wintypes as W
 from .history import line_segments,chart_ticks,time_ticks
@@ -90,8 +91,8 @@ def curves(dc,groups,series,bounds,end,low,high,alpha=255,stroke=None):
                         dashes=(C.c_float*2)(4,3);_ok(p.GdipSetPenDashArray(pen,dashes,2))
                     for segment in segments:
                         if len(segment)>1:
-                            points=(POINTF*len(segment))(*(POINTF(x,y) for x,y in segment))
-                            _ok(p.GdipDrawLines(graphics,pen,points,len(points)))
+                            points=np.asarray(segment,dtype=np.float32)
+                            _ok(p.GdipDrawLines(graphics,pen,points.ctypes.data_as(C.POINTER(POINTF)),len(points)))
                         else:
                             if not brush.value:_ok(p.GdipCreateSolidFill(color,C.byref(brush)))
                             x,y=segment[0];_ok(p.GdipFillEllipse(graphics,brush,x-2,y-2,4,4))

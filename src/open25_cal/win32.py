@@ -125,6 +125,16 @@ for dll, name, args, result in [
 ]:
     fn=getattr(dll,name);fn.argtypes,fn.restype=args,result
 
+def window_text(hwnd):
+    buf=C.create_unicode_buffer(u.GetWindowTextLengthW(hwnd)+1)
+    u.GetWindowTextW(hwnd,buf,len(buf));return buf.value
+
+
+def set_window_text(hwnd,value):
+    value=str(value)
+    if window_text(hwnd)!=value:u.SetWindowTextW(hwnd,value)
+
+
 class App:
     def __init__(self, path=None, visible=True, discover=True):
         common.InitCommonControls()
@@ -160,7 +170,7 @@ class App:
         if not u.RegisterClassW(C.byref(wc)): raise C.WinError(C.get_last_error())
         work=W.RECT();u.SystemParametersInfoW(0x30,0,C.byref(work),0)
         initial_height=min(960,max(720,work.bottom-work.top-40))
-        self.hwnd=u.CreateWindowExW(0,self.class_name,'Open25 SDR Calibrate',0x00CF0000,
+        self.hwnd=u.CreateWindowExW(0,self.class_name,'Open25 SDR Calibrate',0x02CF0000,
                                     100,40,1160,initial_height,None,None,self.instance,None)
         if not self.hwnd: raise C.WinError(C.get_last_error())
         self.menu=u.CreateMenu();file_menu=u.CreatePopupMenu();view_menu=u.CreatePopupMenu();help_menu=u.CreatePopupMenu()
@@ -177,7 +187,7 @@ class App:
         self.font=g.CreateFontW(-16,0,0,0,400,0,0,0,1,0,0,0,0,'Segoe UI')
         def control(key,cls,text='',style=0,parent=None,exstyle=0):
             if cls=='STATIC':style|=0x100 # receive mouse events for native hover tips
-            h=u.CreateWindowExW(exstyle,cls,text,0x50000000|style,0,0,1,1,
+            h=u.CreateWindowExW(exstyle,cls,text,0x54000000|style,0,0,1,1,
                                 self.hwnd if parent is None else parent,C.c_void_p(key),self.instance,None)
             if not h: raise C.WinError(C.get_last_error())
             self.controls[key]=h;u.SendMessageW(h,0x30,self.font,1)
@@ -256,11 +266,8 @@ class App:
         if visible:u.ShowWindow(self.hwnd,5)
         if discover:self.refresh()
 
-    def text(self,key):
-        h=self.controls[key];buf=C.create_unicode_buffer(u.GetWindowTextLengthW(h)+1)
-        u.GetWindowTextW(h,buf,len(buf));return buf.value
-
-    def set_text(self,key,text): u.SetWindowTextW(self.controls[key],str(text))
+    def text(self,key):return window_text(self.controls[key])
+    def set_text(self,key,text):set_window_text(self.controls[key],text)
     def error(self,error): u.MessageBoxW(self.hwnd,str(error),'Open25 SDR Calibrate',0x10)
 
     def load_fields(self):
@@ -355,11 +362,13 @@ class App:
         self.dirty=True;self.file_label();self.report=None;self.render_lists()
 
     def render_lists(self):
+        resized=False
         for base,group in [(20,'references'),(30,'carriers')]:
             rows=self.report['references' if group=='references' else 'transmitters'] if self.report else [{'known_hz':t.hz} for t in getattr(self.config,group)]
             h=self.controls[base+4]
             count=u.SendMessageW(h,0x1004,0,0)
             if count!=len(rows):
+                resized=True
                 u.SendMessageW(h,0x1009,0,0)
                 for i in range(len(rows)):
                     it=ITEM();it.item=i;u.SendMessageW(h,0x104D,0,C.addressof(it))
@@ -375,7 +384,7 @@ class App:
                 for j,value in enumerate(values):
                     it=ITEM();it.item=i;it.subitem=j;it.text=value
                     u.SendMessageW(h,0x1074,i,C.addressof(it))
-        self.layout()
+        if resized:self.layout()
 
     def enable(self,running):
         for key in (2,3,5,7,8,12,21,22,23,31,32,33):u.EnableWindow(self.controls[key],not running)
@@ -419,6 +428,7 @@ class App:
         self.set_text(43,'Resume scanning' if self.hold_control.get()[0] else 'Hi-res hold')
 
     def tick(self):
+        previous=self.report
         try:
             self.report=self.reports.get_nowait();self.render_lists()
             r=self.report;s=r['stability'];ppm='—' if r['correction'] is None else f'{r["ppm"]:+.6f} PPM'
@@ -435,7 +445,10 @@ class App:
             self.set_text(43,'Resume scanning' if self.hold_control.get()[0] else 'Hi-res hold')
             if hold and hold['correction_status']!='Live references':
                 self.tips[self.controls[17]]='Reference correction is fixed while this band is held. Drift can include the SDR clock. Resume scanning for fresh reference checks.'
-            u.InvalidateRect(self.controls[41],None,False)
+            # Keep the session overview inexpensive; the detailed plot retains
+            # its 10 Hz refresh and every measurement is still recorded.
+            if not hold or previous is None or int(r['elapsed_seconds']*2)!=int(previous['elapsed_seconds']*2):
+                u.InvalidateRect(self.controls[41],None,False)
         except queue.Empty:pass
         if self.worker is not None and not self.worker.is_alive():
             self.worker.join();self.worker=None;self.enable(False)
@@ -546,7 +559,7 @@ class App:
     def command(self,key):
         if key in (1001,1002,1003) and self.worker is not None:return
         if key==1004:u.SendMessageW(self.hwnd,0x10,0,0)
-        elif key==1005:u.MessageBoxW(self.hwnd,'Open25 SDR Calibrate 0.9.1\nNative Windows SDR calibration.','About Open25 SDR Calibrate',0x40)
+        elif key==1005:u.MessageBoxW(self.hwnd,'Open25 SDR Calibrate 0.9.2\nNative Windows SDR calibration.','About Open25 SDR Calibrate',0x40)
         elif key==1006:
             self.show_history=not self.show_history
             u.CheckMenuItem(self.menu,1006,8 if self.show_history else 0);self.layout()

@@ -7,6 +7,15 @@ import numpy as np
 from scipy import signal
 
 
+def samples(device, seconds: float, stop=None) -> np.ndarray:
+    """Read whole contiguous callbacks, retaining the final block's suffix."""
+    remaining=math.ceil(seconds*device.sample_rate);pieces=[]
+    while remaining>0:
+        if stop is not None and stop.is_set():raise InterruptedError
+        block=device.read();pieces.append(block);remaining-=len(block)
+    return np.concatenate(pieces)
+
+
 class Resampler:
     """Causal FIR state at an exact rational sample-rate ratio."""
     def __init__(self, up, down, taps):
@@ -76,7 +85,7 @@ class Bank:
         # Six narrow channels need not each filter all ten million samples.
         midpoint=(min(offsets.values())+max(offsets.values()))/2
         factor=next((n for n in range(5,1,-1)
-                     if all(abs(v-midpoint)<min(.4*device.sample_rate/n,device.sample_rate/n/2-11001)
+                     if all(abs(v-midpoint)<=min(.4*device.sample_rate/n,device.sample_rate/n/2-11001)
                             for v in offsets.values())),1)
         self.processing_rate=device.sample_rate/factor
         self.common=Channel(device.sample_rate,midpoint,self.processing_rate) if factor>1 else None
@@ -97,7 +106,7 @@ class Bank:
     def _read(self):
         try:
             while not self.done.is_set():
-                block = self.device.read()
+                block = samples(self.device, .1)
                 if self.origin is None:
                     self.origin = self.clock() - len(block) / self.device.sample_rate
                 output = self._channelize(block)
@@ -121,7 +130,7 @@ class Bank:
             while not stop.is_set() and not self.done.is_set():
                 if self.error is not None:
                     raise self.error
-                if (self.count - previous >= self.device.sample_rate * .1 and
+                if (self.count > previous and
                         all(len(x) >= 48000 for x in self.buffers.values())):
                     stamp = min(self.clock(), self.origin + self.count / self.device.sample_rate)
                     return self.count, stamp, {key: x.copy() for key, x in self.buffers.items()}, self.position

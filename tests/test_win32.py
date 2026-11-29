@@ -383,3 +383,46 @@ def test_detail_renderer_draws_every_reference_and_transmitter_in_table_colors(d
     assert paths[0][0]==[('references',refs),('transmitters',txs)]
     assert chart._argb(trace_color(1)) in pens and chart._argb(trace_color(0)) in pens
     assert 'Hz' in labels and not any('Green' in label or 'Frequency error' in label for label in labels)
+
+
+def test_new_readings_do_not_move_controls_but_new_rows_still_resize_them(app,monkeypatch):
+    from open25_cal.win32 import u
+    app.config.add('references','433.1');app.config.add('carriers','433.2');app.render_lists()
+    moves=[];move=u.MoveWindow
+    def record(*args):moves.append(args);return move(*args)
+    monkeypatch.setattr(u,'MoveWindow',record)
+    for i in range(10):
+        app.report={'references':[{'known_hz':433100000,'accepted':True,'current_ppm':i/1000}],
+                    'transmitters':[{'known_hz':433200000,'accepted':True,'current_offset_hz':i}],
+                    'elapsed_seconds':i,'stability':{'ready':False}}
+        app.render_lists()
+    assert not moves
+    app.report=None;app.config.add('carriers','433.3');app.render_lists()
+    assert moves
+
+
+def test_hold_keeps_detail_cadence_without_repainting_session_overview_for_every_reading(app,monkeypatch):
+    from open25_cal.win32 import u
+    paints=[];invalidate=u.InvalidateRect
+    def record(hwnd,*args):
+        if hwnd==app.controls[41]:paints.append(hwnd)
+        return invalidate(hwnd,*args)
+    monkeypatch.setattr(u,'InvalidateRect',record)
+    for i in range(10):
+        app.reports.put({'references':[],'transmitters':[],'elapsed_seconds':i/10,
+                         'stability':{'ready':False,'repeatability_hz':None},'ppm':0,
+                         'correction':None,'listening':'Hi-res hold',
+                         'hold':{'correction_status':'Live references'}})
+        app.tick()
+    assert len(paints)==2
+
+
+def test_unchanged_button_text_does_not_trigger_native_redraws(app,monkeypatch):
+    from open25_cal.win32 import u
+    writes=[];set_text=u.SetWindowTextW
+    def record(hwnd,value):writes.append((hwnd,value));return set_text(hwnd,value)
+    monkeypatch.setattr(u,'SetWindowTextW',record)
+    for _ in range(10):app.set_text(43,'Hi-res hold')
+    assert not writes
+    app.set_text(43,'Resume scanning')
+    assert writes==[(app.controls[43],'Resume scanning')]
